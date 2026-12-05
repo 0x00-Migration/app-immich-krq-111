@@ -106,6 +106,54 @@ export function createApi(context: ApiContext) {
   }
 
   /** Writes the bytes of an uploaded part and returns the relative path. */
+  /**
+   * 只认文件头，不引原生依赖。
+   *
+   * 页面上传前浏览器已经解过一次码，所以界面上塞不进坏图；但直接调 API 可以。
+   * 这里按魔数把明显不是图片的字节挡在落盘之前，免得图库里躺一张永远显示不出来
+   * 的图（它还会占着存储体检的名额）。视频不嗅探——没有 ffmpeg，解不出来的格式
+   * 留给播放器报错。
+   */
+  async function sniffImage(file: File, mime: string): Promise<string | null> {
+    // JPEG 的 SOF 段可能跟在 EXIF 缩略图后面，读前 4 KB 找
+    const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer())
+    const at = (offset: number, ...values: number[]) => values.every((v, i) => head[offset + i] === v)
+    const ascii = (offset: number, text: string) =>
+      [...text].every((ch, i) => head[offset + i] === ch.charCodeAt(0))
+
+    // 起点是 SOI（FFD8）之外，还要有一个 SOF 段（FFC0–FFCF，跳过 C4/C8/CC），
+    // 否则就是「恰好以 FFD8FF 开头」的垃圾。真 JPEG 的 SOF 一定在 SOS 之前。
+    const hasSof = () => {
+      for (let i = 2; i < head.length - 1; i += 1) {
+        if (head[i] !== 0xff) continue
+        const marker = head[i + 1]
+        const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
+        if (isSof) return true
+      }
+      return false
+    }
+
+    const type = mime.toLowerCase()
+    if (type === 'image/jpeg' || type === 'image/jpg') {
+      if (!at(0, 0xff, 0xd8, 0xff)) return '这些字节不是 JPEG（文件头不对）'
+      return hasSof() ? null : '这些字节不是 JPEG（找不到帧头，可能是截断的文件）'
+    }
+    if (type === 'image/png') {
+      if (!at(0, 0x89, 0x50, 0x4e, 0x47)) return '这些字节不是 PNG（文件头不对）'
+      return ascii(12, 'IHDR') ? null : '这些字节不是 PNG（缺 IHDR，可能是截断的文件）'
+    }
+    if (type === 'image/webp') {
+      return ascii(0, 'RIFF') && ascii(8, 'WEBP') ? null : '这些字节不是 WebP（文件头不对）'
+    }
+    if (type === 'image/gif') {
+      return ascii(0, 'GIF8') ? null : '这些字节不是 GIF（文件头不对）'
+    }
+    if (type === 'image/heic' || type === 'image/heif') {
+      return 'HEIC/HEIF 不在这里解码：请先转成 JPEG 或 PNG 再上传'
+    }
+    return `不支持的图片类型：${type || '未声明'}`
+  }
+
   async function storeFile(part: File, directory: string, name: string, extension: string): Promise<string> {
     const relative = join(directory, `${name}${extension}`)
     const absolute = join(runtime.dataRoot, relative)
@@ -182,6 +230,17 @@ export function createApi(context: ApiContext) {
     const extension = safeExtension(file.name, file.type, declaredKind)
     const datePart = new Date()
     const folder = join('library', String(datePart.getFullYear()), String(datePart.getMonth() + 1).padStart(2, '0'))
+
+    if (declaredKind === 'photo') {
+      const rejection = await sniffImage(file, file.type)
+      if (rejection) {
+        await repo.db.query(
+          `insert into import_job (user_id, file_name, status, detail) values ($1, $2, 'failed', $3)`,
+          [user.id, file.name || id, rejection],
+        )
+        return fail('bad_media', rejection, 415)
+      }
+    }
 
     const originalPath = await storeFile(file, folder, id, extension)
 

@@ -2,6 +2,7 @@ import { createApi } from './backend/api'
 import { openDatabase } from './backend/db'
 import { Repository } from './backend/repository'
 import { ensureRuntime } from './backend/runtime'
+import { describeSweep, sweepOrphanFiles } from './backend/sweep'
 
 /**
  * Boot order: data directory and secret first, then PostgreSQL (migrations run
@@ -24,6 +25,11 @@ const ready = (async () => {
   process.once('SIGINT', () => void shutdown())
 
   console.log(`[immich] backend ready, data at ${runtime.dataRoot}`)
+
+  // 不阻塞首屏：把崩溃留下的、没人引用的文件挪到 orphan/（只移不删）。
+  sweepOrphanFiles(repo, runtime)
+    .then((result) => console.log(describeSweep(result)))
+    .catch((error) => console.warn('[immich] orphan sweep skipped:', (error as Error).message))
 
   return { route, runtime, repo }
 })()

@@ -286,6 +286,26 @@ export class Repository {
     return { where: clauses.join(' and '), params }
   }
 
+  /**
+   * 所有被数据库引用的文件（相对 dataRoot 的路径）。
+   * 启动时拿它和磁盘比对，用来隔离崩溃留下的孤儿文件。
+   */
+  async referencedFiles(): Promise<string[]> {
+    const { rows } = await this.db.query<{
+      original_path: string | null
+      thumb_path: string | null
+      poster_path: string | null
+    }>('select original_path, thumb_path, poster_path from asset')
+
+    const out: string[] = []
+    for (const row of rows) {
+      for (const value of [row.original_path, row.thumb_path, row.poster_path]) {
+        if (typeof value === 'string' && value) out.push(value)
+      }
+    }
+    return out
+  }
+
   async listAssets(userId: string, options: ListOptions = {}): Promise<any[]> {
     const { where, params } = this.assetFilter(userId, options)
     const limit = Math.min(Math.max(options.limit ?? 2000, 1), 5000)
