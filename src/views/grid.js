@@ -102,23 +102,63 @@ export function albumPicker(ids) {
   return modal;
 }
 
+/**
+ * Sharing a selection works through an album: the assets are collected into one
+ * (reusing an album of the same name if it exists) and a public link for that
+ * album is created, because the backend shares albums, not loose files.
+ */
 export function shareDialog(ids) {
-  const link = createLink(null);
-  const input = h('input', { class: 'input', readonly: true, value: link.url });
-  const copy = h('button', {
-    class: 'btn btn-primary',
-    onclick: async () => { await copyText(link.url); toast(t('sharing.linkCopied')); },
-  }, icon('link'), t('menu.copyLink'));
+  const stamp = new Date();
+  const name = ids.length === 1
+    ? t('share.albumOne', { date: `${stamp.getFullYear()}-${String(stamp.getMonth() + 1).padStart(2, '0')}-${String(stamp.getDate()).padStart(2, '0')}` })
+    : t('share.albumMany', { n: ids.length });
+
+  const album = createAlbum(name, t('share.albumDesc'), ids);
+  const box = h('div', { class: 'share-link-box', style: { display: 'none' } });
+  const body = h('div', {},
+    h('p', { class: 'share-hint', text: t('share.assetsHint') }),
+    h('div', { class: 'share-user-row' },
+      h('div', { class: 'account-avatar' }, icon('albums')),
+      h('div', { class: 'share-user-meta' },
+        h('div', { class: 'share-user-name', text: album.name }),
+        h('div', { class: 'share-user-mail', text: t('common.items', { n: ids.length }) })),
+    ),
+    box,
+  );
+
+  const paint = () => {
+    const link = state.links.find((item) => item.albumId === album.id);
+    if (!link) return;
+    box.style.display = '';
+    box.replaceChildren(
+      h('code', { text: link.pending ? t('share.creating') : link.url }),
+      h('button', {
+        class: 'btn btn-sm',
+        onclick: async () => { await copyText(link.url); toast(t('sharing.linkCopied')); },
+      }, icon('link'), t('menu.copyLink')),
+    );
+  };
+
   const modal = openModal({
     title: t('viewer.share'),
-    body: h('div', {},
-      h('p', { class: 'page-desc', text: t('sharing.subtitle') }),
-      h('div', { class: 'field' }, h('label', { text: t('sharing.sharedLinks') }), input),
-      h('div', { class: 'share-meta', text: t('sharing.sharedItems', { n: ids.length }) }),
-    ),
-    footer: [h('button', { class: 'btn btn-ghost', text: t('common.close'), onclick: () => modal.close() }), copy],
+    body,
+    footer: [
+      h('button', { class: 'btn btn-ghost', text: t('common.close'), onclick: () => modal.close() }),
+      h('button', {
+        class: 'btn btn-primary',
+        onclick: () => {
+          createLink(album.id, {});
+          setTimeout(paint, 500);
+        },
+      }, icon('link'), t('share.createLink')),
+    ],
     width: 460,
   });
+
+  // 已经有同名相册的话，直接给它的链接
+  const existing = state.links.find((link) => link.albumId === album.id);
+  if (existing) paint();
+  return modal;
 }
 
 export function createTile(asset, list, opts = {}) {

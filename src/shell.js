@@ -1,4 +1,6 @@
-import { h, icon, toast, openModal, confirmDialog } from './lib/dom.js';
+import { h, icon, toast, openModal, openMenu, confirmDialog } from './lib/dom.js';
+import { api } from './api.js';
+import { prepareUpload } from './lib/prepare.js';
 import { t, locale, fmtNumber, setLocale, refreshFormatters } from './i18n.js';
 import {
   state, bus, stats, library, selectionIds, clearSelection, toggleFavorite, archiveAssets, trashAssets,
@@ -88,10 +90,12 @@ function buildSidebar() {
     navItem('settings', 'settings'),
     h('button', {
       class: 'user-chip',
-      onclick: () => { location.hash = '#/settings'; },
+      onclick: (event) => openUserMenu(event.currentTarget),
     },
-    h('div', { class: 'avatar', text: '康' }),
-    h('div', {}, h('div', { class: 'u-name', text: '康睿祺' }), h('div', { class: 'u-role', text: t('common.admin') }))),
+    h('div', { class: 'avatar', text: (state.user?.name || '?').slice(0, 1) }),
+    h('div', {},
+      h('div', { class: 'u-name', text: state.user?.name || '' }),
+      h('div', { class: 'u-role', text: state.user?.isAdmin ? t('common.admin') : t('common.user') }))),
     h('div', { class: 'sidebar-version', text: `Immich v1.132.3` }),
   );
   return h('aside', { class: 'sidebar' },
@@ -203,61 +207,102 @@ function buildDropzone() {
   return zone;
 }
 
-const SCENES = ['moment', 'city', 'beach', 'forest', 'field', 'macro', 'portrait', 'arch'];
-
 function handleFiles(files) {
-  if (!files.length) return;
+  const list = [...files];
+  if (!list.length) return;
+
   const banner = h('div', { class: 'upload-banner' },
-    icon('cloud-up'), h('span', { text: t('upload.uploading', { n: files.length }) }),
+    icon('cloud-up'),
+    h('span', { text: t('upload.uploading', { n: list.length }) }),
     h('div', { class: 'bar' }, h('i', { style: { width: '0%' } })),
   );
   const page = scrollEl.querySelector('.page');
   page?.prepend(banner);
   const fill = banner.querySelector('.bar > i');
-  let p = 0;
-  const iv = setInterval(() => {
-    p = Math.min(96, p + 9 + Math.random() * 14);
-    fill.style.width = `${p}%`;
-  }, 160);
 
-  setTimeout(() => {
-    clearInterval(iv);
+  let done = 0;
+  const tick = () => {
+    done += 1;
+    fill.style.width = `${Math.round((done / list.length) * 100)}%`;
+  };
+
+  (async () => {
+    let added = 0;
+    for (const file of list) {
+      try {
+        const form = await prepareUpload(file);
+        if (state.mode === 'server') {
+          const payload = await api.upload(form);
+          addAssets([payload.asset]);
+        } else {
+          addAssets([localPreviewAsset(file, form)]);
+        }
+        added += 1;
+      } catch (error) {
+        console.error('[immich] upload failed', file.name, error);
+        toast(t('upload.failed', {
+          name: file.name,
+          message: error.code === 'unreadable' ? t('upload.unreadable') : error.message,
+        }));
+      } finally {
+        tick();
+      }
+    }
     fill.style.width = '100%';
-    const created = files.map((file, i) => {
-      const now = Date.now();
-      const ar = 1.5;
-      return {
-        id: `upload-${now}-${i}`,
-        seed: (now % 99999) + i * 13,
-        scene: SCENES[Math.floor(Math.random() * SCENES.length)],
-        ar,
-        takenAt: now,
-        date: new Date(now),
-        city: 'shanghai',
-        camera: { make: 'Apple', model: 'iPhone 15 Pro', lens: '24mm f/1.78' },
-        people: [],
-        tags: ['新上传'],
-        favorites: false,
-        archived: false,
-        deleted: false,
-        albumIds: [],
-        description: '',
-        isVideo: file.type.startsWith('video'),
-        duration: file.type.startsWith('video') ? '0:18' : null,
-        iso: 200, fNumber: 1.8, exposure: '1/125 s', focal: 24,
-        customUrl: file.type.startsWith('image') ? URL.createObjectURL(file) : null,
-      };
-    });
-    addAssets(created);
-    toast(t('upload.added', { n: created.length }));
-    persistenceHint();
-    banner.remove();
-  }, 900);
+    if (added) toast(t('upload.added', { n: added }));
+    setTimeout(() => banner.remove(), 420);
+  })();
+}
+
+/** Static preview without a backend: the file is shown from a blob URL. */
+function localPreviewAsset(file, form) {
+  const isVideo = file.type.startsWith('video/');
+  return {
+    kind: isVideo ? 'video' : 'photo',
+    source: 'upload',
+    fileName: file.name,
+    mimeType: file.type,
+    byteSize: file.size,
+    width: 0,
+    height: 0,
+    takenAt: file.lastModified || Date.now(),
+    isVideo,
+    duration: null,
+    camera: { make: '', model: '', lens: '' },
+    tags: [],
+    people: [],
+    favorites: false,
+    archived: false,
+    deleted: false,
+    description: '',
+    thumbUrl: isVideo ? null : URL.createObjectURL(file),
+    fullUrl: URL.createObjectURL(file),
+    customUrl: isVideo ? null : URL.createObjectURL(file),
+  };
 }
 
 function persistenceHint() {
   if (sessionStorage.getItem('immich.upload.hint')) return;
   sessionStorage.setItem('immich.upload.hint', '1');
+}
+
+function openUserMenu(anchorEl) {
+  const items = [
+    { label: t('nav.settings'), icon: 'settings', onSelect: () => { location.hash = '#/settings'; } },
+    { label: t('sharing.title'), icon: 'sharing', onSelect: () => { location.hash = '#/sharing'; } },
+  ];
+  if (state.mode === 'server') {
+    items.push({
+      label: t('auth.signOut'),
+      icon: 'close',
+      danger: true,
+      onSelect: async () => {
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+        location.reload();
+      },
+    });
+  }
+  openMenu(anchorEl, items);
 }
 
 /* ---------------- routing ---------------- */

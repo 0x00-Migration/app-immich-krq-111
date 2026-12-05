@@ -1,4 +1,4 @@
-import { h, icon, openMenu, toast, lazyImg, assetUrl, faceUrl, copyText, confirmDialog } from '../lib/dom.js';
+import { h, icon, openMenu, toast, lazyImg, assetUrl, faceUrl, copyText, confirmDialog, formatBytes } from '../lib/dom.js';
 import { t, fmtDate, fmtTime } from '../i18n.js';
 import {
   isFav, isDeleted, isArchived, toggleFavorite, archiveAssets, trashAssets, restoreAssets,
@@ -11,7 +11,14 @@ import { albumPicker, shareDialog, downloadAsset } from './grid.js';
 let viewerEl = null;
 let ctx = null;
 
-const FILENAME = (asset) => `IMG_${String(1000 + parseInt(asset.id.replace(/\D/g, '') || '0', 10)).slice(-4)}_${new Date(asset.takenAt).toISOString().slice(0, 10).replace(/-/g, '')}.JPG`;
+// Uploads keep the name they were uploaded with; demo assets get a camera-style
+// name derived from the seed so the header looks like a real file.
+const FILENAME = (asset) => {
+  if (asset.fileName) return asset.fileName;
+  const stamp = new Date(asset.takenAt).toISOString().slice(0, 10).replace(/-/g, '');
+  const code = String(1000 + (Number(asset.seed) % 8999)).slice(-4);
+  return `IMG_${code}_${stamp}.${asset.isVideo ? 'MP4' : 'JPG'}`;
+};
 
 export function openViewer(list, index, opts = {}) {
   closeViewer();
@@ -30,9 +37,10 @@ export function openViewer(list, index, opts = {}) {
 
   const stage = h('div', { class: 'stage' });
   const img = h('img', { alt: '', draggable: 'false' });
+  const video = h('video', { class: 'stage-video', controls: true, playsinline: true, preload: 'metadata' });
   const prev = h('button', { class: 'stage-arrow prev', title: t('shortcuts.prev'), onclick: () => step(-1) }, icon('arrow-left'));
   const next = h('button', { class: 'stage-arrow next', title: t('shortcuts.next'), onclick: () => step(1) }, icon('arrow-right'));
-  stage.append(img, prev, next);
+  stage.append(img, video, prev, next);
   el.append(stage);
 
   const strip = h('div', { class: 'filmstrip' });
@@ -43,7 +51,7 @@ export function openViewer(list, index, opts = {}) {
 
   document.body.append(el);
   viewerEl = el;
-  el._parts = { img, stage, strip, panel, prev, next };
+  el._parts = { img, video, stage, strip, panel, prev, next };
   setupGestures(img, stage);
   document.body.style.overflow = 'hidden';
   render();
@@ -170,7 +178,7 @@ function render() {
   if (!viewerEl || !ctx) return;
   const asset = current();
   if (!asset) { closeViewer(); return; }
-  const { img, strip, panel, prev, next } = viewerEl._parts;
+  const { img, video, strip, panel, prev, next } = viewerEl._parts;
   const head = viewerEl.querySelector('.viewer-head');
   head._parts.title.replaceChildren(
     h('b', { text: FILENAME(asset) }),
@@ -179,8 +187,23 @@ function render() {
   head._parts.fav.replaceChildren(icon(isFav(asset) ? 'heart-fill' : 'heart'));
   head._parts.fav.classList.toggle('on', isFav(asset));
 
+  const playable = asset.isVideo && asset.fullUrl;
+  video.style.display = playable ? '' : 'none';
+  img.style.display = playable ? 'none' : '';
+  if (playable) {
+    if (video.dataset.src !== asset.fullUrl) {
+      video.dataset.src = asset.fullUrl;
+      video.src = asset.fullUrl;
+      video.poster = asset.posterUrl || '';
+    }
+    video.play().catch(() => {});
+  } else {
+    video.pause();
+  }
+
   img.classList.remove('pending');
-  img.src = assetUrl(asset, 1500, 0.9);
+  // Uploads keep a stored preview/original; demo assets are painted from the seed.
+  img.src = asset.fullUrl && !asset.isVideo ? asset.fullUrl : assetUrl(asset, 1500, 0.9);
   img.style.transform = 'scale(1)';
   ctx.zoom = 1;
   viewerEl._parts.stage.classList.remove('zoomed');
@@ -238,18 +261,20 @@ function renderInfo() {
 
   panel.append(h('h4', { text: t('viewer.exif') }));
   const exif = h('div', { class: 'exif-grid' });
+  const camera = asset.camera?.label || [asset.camera?.make, asset.camera?.model].filter(Boolean).join(' ');
+  // 只有真实存在的字段才列出来：视频、以及没带 EXIF 的照片不编造参数。
   const cells = [
-    [t('viewer.camera'), asset.camera.label || `${asset.camera.make} ${asset.camera.model}`],
-    [t('viewer.lens'), asset.camera.lens],
-    [t('viewer.iso'), `ISO ${asset.iso}`],
-    [t('viewer.aperture'), `ƒ/${asset.fNumber}`],
+    [t('viewer.camera'), camera],
+    [t('viewer.lens'), asset.camera?.lens],
+    [t('viewer.iso'), asset.iso ? `ISO ${asset.iso}` : ''],
+    [t('viewer.aperture'), asset.fNumber ? `ƒ/${asset.fNumber}` : ''],
     [t('viewer.shutter'), asset.exposure],
-    [t('viewer.focal'), `${asset.focal} mm`],
-    [t('viewer.resolution'), `${Math.round(3000 * asset.ar)} × 3000`],
-    [t('viewer.size'), `${(1.6 + (asset.seed % 40) / 10).toFixed(1)} MB`],
-  ];
+    [t('viewer.focal'), asset.focal ? `${asset.focal} mm` : ''],
+    [t('viewer.resolution'), asset.w && asset.h ? `${asset.w} × ${asset.h}` : ''],
+    [t('viewer.size'), asset.byteSize ? formatBytes(asset.byteSize) : ''],
+  ].filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '');
   cells.forEach(([label, value]) => exif.append(h('div', { class: 'exif-cell' }, h('span', { text: label }), h('b', { text: String(value) }))));
-  panel.append(exif);
+  if (cells.length) panel.append(exif);
 
   if (city) {
     const mapCanvas = h('canvas');

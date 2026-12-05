@@ -2,7 +2,7 @@ import { h, icon, lazyImg, openModal, openMenu, toast, confirmDialog } from '../
 import { t, fmtNumber, fmtShortDate } from '../i18n.js';
 import {
   state, albumAssets, createAlbum, renameAlbum, deleteAlbum, addToAlbum, removeFromAlbum,
-  toggleAlbumShared, library,
+  shareAlbumWithUser, unshareAlbum, createLink, revokeLink, createUser, library,
 } from '../state.js';
 import { createGrid, emptyState } from './grid.js';
 import { openViewer } from './viewer.js';
@@ -108,28 +108,159 @@ export function albumDetailView(id) {
   return { el: root };
 }
 
+/**
+ * 核心功能 4 的界面：把相册分享给站内另一个用户，或开一个带访问码/有效期的
+ * 公开链接。两者都写到后端，重新打开应用后仍然有效。
+ */
 function shareAlbum(album) {
-  toggleAlbumShared(album.id);
-  const url = `https://immich.local/share/${album.id}`;
-  const modal = openModal({
-    title: t('albums.share'),
-    body: h('div', {},
-      h('p', { class: 'page-desc', text: t('sharing.noLinksHint') }),
-      h('div', { class: 'field' }, h('label', { text: t('sharing.sharedLinks') }), h('input', { class: 'input', readonly: true, value: url })),
+  const otherUsers = state.users.filter((user) => user.id !== state.user?.id);
+  const list = h('div', { class: 'share-list' });
+  const body = h('div', {});
+
+  const renderUsers = () => {
+    list.textContent = '';
+    if (!otherUsers.length) {
+      list.append(h('p', { class: 'share-hint', text: t('share.noUsers') }));
+      return;
+    }
+    for (const user of otherUsers) {
+      const shared = album.sharedWith.includes(user.id);
+      const toggle = h('button', {
+        class: `btn btn-sm ${shared ? '' : 'btn-primary'}`,
+        onclick: () => {
+          if (shared) unshareAlbum(album.id, user.id);
+          else shareAlbumWithUser(album.id, user.id, 'viewer');
+          renderUsers();
+        },
+      }, h('span', { text: shared ? t('share.unshare') : t('share.shareWith') }));
+      list.append(h('div', { class: 'share-user-row' },
+        h('div', { class: 'account-avatar', text: (user.name || '?').slice(0, 1) }),
+        h('div', { class: 'share-user-meta' },
+          h('div', { class: 'share-user-name', text: user.name }),
+          h('div', { class: 'share-user-mail', text: user.email })),
+        toggle,
+      ));
+    }
+  };
+  renderUsers();
+
+  body.append(
+    h('h4', { class: 'share-heading', text: t('share.withUser') }),
+    h('p', { class: 'share-hint', text: t('share.withUserHint') }),
+    list,
+  );
+
+  if (state.user?.isAdmin) {
+    body.append(h('button', {
+      class: 'btn btn-sm',
+      onclick: () => openCreateUserDialog(() => {
+        otherUsers.length = 0;
+        otherUsers.push(...state.users.filter((user) => user.id !== state.user?.id));
+        renderUsers();
+      }),
+    }, icon('person-add'), t('share.createUser')));
+  }
+
+  body.append(
+    h('h4', { class: 'share-heading', text: t('share.publicLink') }),
+    h('p', { class: 'share-hint', text: t('share.publicHint') }),
+  );
+
+  const password = h('input', { class: 'input', type: 'text', placeholder: t('share.passwordPlaceholder') });
+  const hours = h('select', { class: 'input' },
+    h('option', { value: '0', text: t('share.noExpiry') }),
+    h('option', { value: '24', text: t('share.oneDay') }),
+    h('option', { value: '168', text: t('share.sevenDays') }),
+    h('option', { value: '720', text: t('share.thirtyDays') }),
+  );
+  const linkBox = h('div', { class: 'share-link-box', style: { display: 'none' } });
+  const existing = state.links.find((link) => link.albumId === album.id);
+
+  const showLink = () => {
+    const link = state.links.find((item) => item.albumId === album.id);
+    if (!link) {
+      linkBox.style.display = 'none';
+      return;
+    }
+    linkBox.style.display = '';
+    linkBox.replaceChildren(
+      h('code', { text: link.pending ? t('share.creating') : link.url }),
+      h('button', {
+        class: 'btn btn-sm',
+        onclick: async () => {
+          await navigator.clipboard?.writeText(link.url).catch(() => {});
+          toast(t('sharing.linkCopied'));
+        },
+      }, icon('link'), t('menu.copyLink')),
+      h('button', {
+        class: 'btn btn-sm',
+        onclick: () => { revokeLink(link.id, album.id); setTimeout(showLink, 120); },
+      }, t('share.revoke')),
+    );
+  };
+  showLink();
+
+  body.append(
+    h('div', { class: 'share-link-form' },
+      password,
+      hours,
+      h('button', {
+        class: 'btn btn-primary btn-sm',
+        onclick: () => {
+          createLink(album.id, {
+            password: password.value.trim() || undefined,
+            expiresInHours: Number(hours.value) || 0,
+          });
+          setTimeout(showLink, 400);
+        },
+      }, icon('link'), t('share.createLink')),
     ),
+    linkBox,
+    existing ? null : h('p', { class: 'share-hint', text: t('share.linkNote') }),
+  );
+
+  return openModal({
+    title: t('albums.share'),
+    body,
+    footer: [h('button', { class: 'btn btn-ghost', text: t('common.close'), onclick: () => modal.close() })],
+    width: 520,
+  });
+}
+
+/** 管理员在现场建第二个账号，才能把相册分享给「另一个用户」。 */
+export function openCreateUserDialog(onDone) {
+  const name = h('input', { class: 'input', placeholder: t('auth.namePlaceholder') });
+  const email = h('input', { class: 'input', type: 'email', placeholder: t('auth.emailPlaceholder') });
+  const password = h('input', { class: 'input', type: 'password', placeholder: t('auth.passwordHint') });
+  const error = h('div', { class: 'auth-error', role: 'alert' });
+
+  const modal = openModal({
+    title: t('share.createUser'),
+    body: h('div', { class: 'share-form' },
+      h('p', { class: 'share-hint', text: t('share.createUserHint') }),
+      name, email, password, error),
     footer: [
-      h('button', { class: 'btn btn-ghost', text: t('common.close'), onclick: () => modal.close() }),
+      h('button', { class: 'btn btn-ghost', text: t('common.cancel'), onclick: () => modal.close() }),
       h('button', {
         class: 'btn btn-primary',
         onclick: async () => {
-          await navigator.clipboard?.writeText(url).catch(() => {});
-          toast(t('sharing.linkCopied'));
-          modal.close();
+          error.textContent = '';
+          if (!name.value.trim() || !email.value.trim()) return (error.textContent = t('share.needFields'));
+          if (password.value.length < 8) return (error.textContent = t('auth.short'));
+          try {
+            await createUser({ name: name.value.trim(), email: email.value.trim(), password: password.value });
+            toast(t('share.userCreated', { name: name.value.trim() }));
+            modal.close();
+            onDone?.();
+          } catch (failure) {
+            error.textContent = t('auth.failed', { message: failure.message });
+          }
         },
-      }, icon('link'), t('menu.copyLink')),
+      }, t('common.create')),
     ],
-    width: 460,
+    width: 420,
   });
+  name.focus();
 }
 
 function pickAssets(album) {
@@ -192,7 +323,11 @@ export function openAlbumDialog(existing = null, renameMode = false) {
           } else {
             const album = createAlbum(name, descInput.value.trim());
             toast(t('toast.created'));
-            location.hash = `#/album/${album.id}`;
+            if (album.__ready) {
+              album.__ready.then((saved) => { location.hash = `#/album/${saved.id}`; });
+            } else {
+              location.hash = `#/album/${album.id}`;
+            }
           }
           modal.close();
         },

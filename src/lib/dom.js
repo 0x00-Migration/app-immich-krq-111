@@ -224,3 +224,12 @@ export function downloadUrl(url, filename) {
 }
 
 export const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+
+/** Bytes → `1.2 MB`，信息面板、设置页、管理页共用一种写法。 */
+export function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
+}

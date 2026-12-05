@@ -12,7 +12,7 @@ const CITIES = {
   tokyo: { name: '东京', country: '日本', region: '关东', lat: 35.68, lng: 139.69, scene: 'city' },
   kyoto: { name: '京都', country: '日本', region: '关西', lat: 35.01, lng: 135.77, scene: 'forest' },
   barcelona: { name: '巴塞罗那', country: '西班牙', region: '加泰罗尼亚', lat: 41.39, lng: 2.17, scene: 'arch' },
-  hongkong: { name: '香港', country: '中国', region: '香港', lat: 22.32, lng: 114.17, scene: 'city' },
+  hongkong: { name: '香港', country: '中国', region: '中国香港', lat: 22.32, lng: 114.17, scene: 'city' },
   bangkok: { name: '曼谷', country: '泰国', region: '曼谷', lat: 13.76, lng: 100.5, scene: 'city' },
   iceland: { name: '雷克雅未克', country: '冰岛', region: '首都区', lat: 64.15, lng: -21.94, scene: 'aurora' },
   paris: { name: '巴黎', country: '法国', region: '法兰西岛', lat: 48.86, lng: 2.35, scene: 'arch' },
@@ -254,6 +254,17 @@ export function cityOf(asset) {
 }
 export function cityById(key) {
   return CITIES[key];
+}
+
+/**
+ * 图库里的地点统一用 CITIES 的键（`xian`），视图再按 `cityById` 取中文名。
+ * 后端存的是人看得懂的名字（`西安`），这里两种写法都收，别让视图两边对不上。
+ */
+export function cityKeyOf(value) {
+  if (!value) return '';
+  if (CITIES[value]) return value;
+  const byName = Object.entries(CITIES).find(([, city]) => city.name === value);
+  return byName ? byName[0] : value;
 }
 
 export const people = PEOPLE.map((p) => {

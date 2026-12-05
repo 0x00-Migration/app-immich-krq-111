@@ -1,7 +1,8 @@
 import { h, icon, toast, confirmDialog } from '../lib/dom.js';
 import { t, fmtNumber } from '../i18n.js';
-import { state, setSetting, ACCENTS, stats, resetDemo } from '../state.js';
+import { state, setSetting, ACCENTS, stats, resetDemo, isServerMode } from '../state.js';
 import { libraryMeta } from '../data.js';
+import { api } from '../api.js';
 
 export function settingsView() {
   const root = h('div', { class: 'page settings-page' });
@@ -81,15 +82,56 @@ export function settingsView() {
   /* Account */
   const s = stats();
   root.append(sectionTitle(t('settings.account')));
+  const me = state.user ?? { name: '康睿祺', email: 'kang@example.com', isAdmin: true };
   root.append(h('div', { class: 'card panel' },
-    settingRow(t('common.name'), h('div', { class: 'account-cell' }, h('div', { class: 'avatar', text: '康' }), h('b', { text: '康睿祺' }))),
-    settingRow(t('common.email'), h('span', { class: 'faint', text: 'kang@example.com' })),
+    settingRow(t('common.name'), h('div', { class: 'account-cell' },
+      h('div', { class: 'avatar', text: (me.name || '?').slice(0, 1) }),
+      h('b', { text: me.name }))),
+    settingRow(t('common.email'), h('span', { class: 'faint', text: me.email })),
+    settingRow(t('common.role'), h('span', { class: 'faint', text: me.isAdmin ? t('common.admin') : t('common.user') })),
     settingRow(t('settings.storageUsed'), h('div', { class: 'row-right' },
-      h('div', { class: 'bar', style: { width: '180px' } }, h('i', { style: { width: `${(s.storageUsed / s.storageTotal) * 100}%` } })),
-      h('span', { class: 'faint', text: `${s.storageUsed.toFixed(1)} GB / ${s.storageTotal} GB` }),
+      h('div', { class: 'bar', style: { width: '180px' } }, h('i', { style: { width: `${Math.min(100, (s.storageUsed / s.storageTotal) * 100)}%` } })),
+      h('span', { class: 'faint', text: formatBytes(s.storageUsed) }),
     )),
     settingRow(t('settings.photoCount'), h('span', { class: 'faint', text: `${fmtNumber(s.photos)} · ${fmtNumber(s.videos)} ${t('settings.videoCount')}` })),
+    isServerMode()
+      ? settingRow(t('auth.signOut'), h('button', {
+        class: 'btn',
+        onclick: async () => {
+          await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+          location.reload();
+        },
+      }, icon('close'), t('auth.signOut')))
+      : null,
   ));
+
+  /* Uploads —— 新功能：每次导入都留一条记录，失败的那次连同原因 */
+  if (isServerMode()) {
+    root.append(sectionTitle(t('import.title')));
+    const list = h('div', { class: 'import-list' }, h('div', { class: 'faint', text: t('import.loading') }));
+    const summary = h('div', { class: 'import-summary' });
+    root.append(h('div', { class: 'card panel' }, summary, list));
+
+    api.importJobs(20).then(({ jobs = [], totals = {} }) => {
+      summary.textContent = t('import.summary', { done: totals.done ?? 0, failed: totals.failed ?? 0 });
+      list.textContent = '';
+      if (!jobs.length) {
+        list.append(h('div', { class: 'faint', text: t('import.empty') }));
+        return;
+      }
+      for (const job of jobs) {
+        list.append(h('div', { class: `import-row ${job.status === 'failed' ? 'is-failed' : ''}` },
+          h('span', { class: 'import-status', text: job.status === 'failed' ? t('import.failed') : t('import.done') }),
+          h('span', { class: 'import-name', text: job.fileName }),
+          h('span', { class: 'import-detail', text: job.detail || '' }),
+          h('span', { class: 'faint', text: new Date(job.createdAt).toLocaleString() }),
+        ));
+      }
+    }).catch(() => {
+      list.textContent = '';
+      list.append(h('div', { class: 'faint', text: t('import.empty') }));
+    });
+  }
 
   /* Data */
   root.append(sectionTitle(t('settings.data')));
@@ -98,7 +140,7 @@ export function settingsView() {
       class: 'btn btn-danger',
       onclick: async () => {
         if (await confirmDialog({ title: t('settings.resetTitle'), body: t('settings.resetBody') })) {
-          resetDemo();
+          await resetDemo();
           toast(t('toast.reset'));
         }
       },
@@ -118,4 +160,12 @@ function settingRow(label, control) {
 
 function segButton(label, on, onclick) {
   return h('button', { class: on ? 'on' : '', text: label, onclick });
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n > 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n > 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  if (n > 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
 }

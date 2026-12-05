@@ -3,3 +3,7 @@ node_modules/
 .tools/
 *.local
 _screens/
+
+# 本机回归脚本与其产物（puppeteer 截图、测试用 JPEG/MP4、临时数据目录）
+_*
+.upstream-work/

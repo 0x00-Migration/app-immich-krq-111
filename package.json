@@ -5,10 +5,15 @@
   "scripts": {
     "dev": "acdev dev",
     "build": "acdev build",
-    "check": "acdev check"
+    "check": "acdev check",
+    "serve": "bun run scripts/dev-server.ts",
+    "pack": "bun run scripts/pack-pgdata.ts"
   },
   "devDependencies": {
     "@acde/api": "file:./.acde-sdk"
   },
-  "packageManager": "bun@1.4.5"
+  "packageManager": "bun@1.4.5",
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1"
+  }
 }

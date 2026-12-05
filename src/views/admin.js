@@ -1,7 +1,8 @@
 import { h, icon, toast, openModal } from '../lib/dom.js';
 import { t, fmtNumber } from '../i18n.js';
-import { stats, state, emptyTrash } from '../state.js';
-import { users, jobs, libraryMeta } from '../data.js';
+import { stats, state, emptyTrash, isServerMode } from '../state.js';
+import { jobs, libraryMeta } from '../data.js';
+import { api } from '../api.js';
 
 export function adminView() {
   const s = stats();
@@ -21,17 +22,45 @@ export function adminView() {
   );
   statGrid.append(
     card('photos', t('admin.assets'), fmtNumber(s.total), `${fmtNumber(s.photos)} ${t('settings.photoCount')} · ${fmtNumber(s.videos)} ${t('settings.videoCount')}`),
-    card('database', t('admin.storage'), `${s.storageUsed.toFixed(1)} GB`, t('admin.usage', { used: `${s.storageUsed.toFixed(1)} GB`, total: `${s.storageTotal} GB` }),
-      h('div', { class: 'bar' }, h('i', { style: { width: `${(s.storageUsed / s.storageTotal) * 100}%` } }))),
+    card('database', t('admin.storage'), formatBytes(s.storageUsed), t('admin.usage', { used: formatBytes(s.storageUsed), total: formatBytes(s.storageTotal) }),
+      h('div', { class: 'bar' }, h('i', { style: { width: `${Math.min(100, (s.storageUsed / s.storageTotal) * 100)}%` } }))),
     card('people', t('admin.users'), fmtNumber(s.users), t('admin.manageUsers')),
-    card('bolt', t('admin.jobs'), `${jobs.filter((j) => j.status === 'ok').length}/${jobs.length}`, '队列健康'),
+    isServerMode()
+      ? card('trash', t('nav.trash'), fmtNumber(s.trashed), t('import.title'))
+      : card('bolt', t('admin.jobs'), `${jobs.filter((j) => j.status === 'ok').length}/${jobs.length}`, '队列健康'),
   );
   root.append(statGrid);
 
-  // jobs
+  // jobs：接后端时列真实的导入记录，不编造队列
   root.append(sectionTitle(t('admin.jobQueue')));
   const jobList = h('div', { class: 'card panel' });
-  for (const job of jobs) {
+  root.append(jobList);
+
+  if (isServerMode()) {
+    jobList.append(h('div', { class: 'faint', text: t('import.loading') }));
+    api.importJobs(8).then(({ jobs: rows = [] }) => {
+      jobList.textContent = '';
+      if (!rows.length) {
+        jobList.append(h('div', { class: 'faint', text: t('import.empty') }));
+        return;
+      }
+      for (const job of rows) {
+        jobList.append(h('div', { class: 'job-row' },
+          h('div', { class: 'j-name', text: job.fileName }),
+          h('div', { class: 'j-state', text: job.detail || '' }),
+          h('span', {
+            class: `pill ${job.status === 'failed' ? 'warn' : 'ok'}`,
+            text: job.status === 'failed' ? t('import.failed') : t('import.done'),
+          }),
+          h('span', { class: 'faint', text: new Date(job.createdAt).toLocaleTimeString() }),
+        ));
+      }
+    }).catch(() => {
+      jobList.textContent = '';
+      jobList.append(h('div', { class: 'faint', text: t('import.empty') }));
+    });
+  } else {
+    for (const job of jobs) {
     const pill = h('span', {
       class: `pill ${job.status === 'ok' ? 'ok' : job.status === 'run' ? 'run' : 'warn'}`,
       text: job.status === 'ok' ? t('common.done') : job.status === 'run' ? t('admin.running') : t('common.more'),
@@ -61,14 +90,36 @@ export function adminView() {
       }, 260);
     });
     jobList.append(row);
+    }
   }
-  root.append(jobList);
 
   // users
-  root.append(sectionTitle(t('admin.users'), h('button', {
-    class: 'action', text: t('admin.addUser'),
-    onclick: () => toast(t('toast.partnerAdded')),
-  })));
+  const known = isServerMode() && state.users.length
+    ? state.users.map((user) => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.isAdmin ? t('common.admin') : t('common.user'),
+      assets: user.assets ?? 0,
+      bytes: user.bytes ?? 0,
+    }))
+    : [{
+      id: state.user?.id ?? 'me',
+      name: state.user?.name ?? '康睿祺',
+      email: state.user?.email ?? 'kang@example.com',
+      role: t('common.admin'),
+      assets: s.total,
+      bytes: s.storageUsed,
+    }];
+
+  root.append(sectionTitle(t('admin.users'), isServerMode() ? h('button', {
+    class: 'action',
+    text: t('share.createUser'),
+    onclick: () => {
+      toast(t('admin.useSharePage'));
+      location.hash = '#/sharing';
+    },
+  }) : h('span', { class: 'count', text: String(known.length) })));
   const table = h('table', { class: 'table' },
     h('thead', {}, h('tr', {},
       h('th', { text: t('common.name') }),
@@ -79,17 +130,15 @@ export function adminView() {
     )),
   );
   const tbody = h('tbody');
-  for (const user of users) {
+  for (const user of known) {
     tbody.append(h('tr', {},
       h('td', {}, h('div', { class: 'user-cell' },
-        h('div', { class: 'avatar', style: { background: `linear-gradient(135deg, hsl(${(user.id.charCodeAt(1) * 47) % 360} 60% 52%), hsl(${(user.id.charCodeAt(1) * 47 + 40) % 360} 60% 42%))` } }, user.name.slice(0, 1)),
+        h('div', { class: 'avatar' }, (user.name || '?').slice(0, 1)),
         h('span', { text: user.name }))),
       h('td', { class: 'faint', text: user.email }),
       h('td', {}, h('span', { class: `pill ${user.role === '管理员' ? 'run' : ''}`, text: user.role })),
       h('td', { text: fmtNumber(user.assets) }),
-      h('td', {}, h('div', { class: 'storage-cell' },
-        h('span', { text: `${user.storage} GB` }),
-        h('div', { class: 'bar' }, h('i', { style: { width: `${Math.min(100, (user.storage / user.quota) * 100)}%` } })))),
+      h('td', { text: formatBytes(user.bytes) }),
     ));
   }
   table.append(tbody);
@@ -129,4 +178,12 @@ function sectionTitle(title, extra) {
 function infoRow(label, value) {
   return h('div', { class: 'exif-row', style: { padding: '9px 0', borderBottom: '1px solid var(--line-soft)' } },
     h('span', { text: label }), h('b', { text: value }));
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n > 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n > 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  if (n > 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
 }

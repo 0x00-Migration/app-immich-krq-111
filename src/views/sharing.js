@@ -1,8 +1,8 @@
 import { h, icon, faceUrl, openModal, openMenu, toast, copyText, confirmDialog } from '../lib/dom.js';
 import { t, fmtNumber, fmtShortDate } from '../i18n.js';
-import { state, addPartner, removePartner, createLink, albumAssets } from '../state.js';
+import { state, addPartner, removePartner, createLink, revokeLink, albumAssets, isServerMode } from '../state.js';
 import { emptyState } from './grid.js';
-import { albumCard } from './albums.js';
+import { albumCard, openCreateUserDialog } from './albums.js';
 
 export function sharingView() {
   const root = h('div', { class: 'page' });
@@ -25,14 +25,19 @@ export function sharingView() {
         h('div', { class: 'avatar big', style: { background: gradientFor(partner.avatarSeed) } }, initials(partner.name)),
         h('div', { class: 'pr-text' }, h('b', { text: partner.name }), h('span', { text: partner.email })),
         h('div', { class: 'pr-stats' },
-          h('span', { text: t('sharing.sharedItems', { n: fmtNumber(partner.sharedAssets) }) }),
-          h('span', { class: 'faint', text: t('sharing.partnerSince', { year: partner.since }) })),
-        h('button', {
-          class: 'icon-btn', title: t('common.more'),
-          onclick: (e) => openMenu(e.currentTarget, [
-            { label: t('sharing.leave'), icon: 'close', danger: true, onSelect: () => { removePartner(partner.id); toast(t('toast.deleted')); } },
-          ]),
-        }, icon('more')),
+          h('span', { text: t('sharing.sharedAlbumsCount', { n: fmtNumber(sharedWithCount(partner.id)) }) }),
+          h('span', { class: 'faint', text: partner.email })),
+        isServerMode()
+          ? h('button', {
+            class: 'icon-btn', title: t('sharing.sharedAlbums'),
+            onclick: () => { location.hash = '#/albums'; },
+          }, icon('albums'))
+          : h('button', {
+            class: 'icon-btn', title: t('common.more'),
+            onclick: (e) => openMenu(e.currentTarget, [
+              { label: t('sharing.leave'), icon: 'close', danger: true, onSelect: () => { removePartner(partner.id); toast(t('toast.deleted')); } },
+            ]),
+          }, icon('more')),
       ));
     }
     root.append(list);
@@ -66,11 +71,15 @@ export function sharingView() {
         h('div', { class: 'link-text' },
           h('b', { text: album?.name || t('sharing.sharedLinks') }),
           h('span', { text: link.url })),
-        h('span', { class: 'faint', text: fmtShortDate(link.createdAt) }),
+        h('span', { class: 'faint', text: link.expiresAt ? t('share.expiresOn', { date: fmtShortDate(link.expiresAt) }) : fmtShortDate(link.createdAt) }),
         h('button', {
           class: 'btn btn-sm btn-ghost', text: t('menu.copyLink'),
           onclick: async () => { await copyText(link.url); toast(t('toast.copied')); },
         }),
+        h('button', {
+          class: 'icon-btn', title: t('share.revoke'),
+          onclick: () => { revokeLink(link.id, link.albumId); toast(t('share.revoked')); location.reload(); },
+        }, icon('trash')),
       ));
     });
     root.append(list);
@@ -94,7 +103,20 @@ function gradientFor(seed) {
   return `linear-gradient(135deg, hsl(${h1} 62% 55%), hsl(${(h1 + 42) % 360} 66% 46%))`;
 }
 
+function sharedWithCount(userId) {
+  return state.albums.filter((album) => (album.sharedWith ?? []).includes(userId)).length;
+}
+
 function openPartnerDialog() {
+  if (isServerMode()) {
+    if (!state.user?.isAdmin) {
+      toast(t('share.adminOnly'));
+      return;
+    }
+    openCreateUserDialog(() => location.reload());
+    return;
+  }
+
   const input = h('input', { class: 'input', type: 'email', placeholder: 'name@example.com' });
   const modal = openModal({
     title: t('sharing.addPartnerTitle'),

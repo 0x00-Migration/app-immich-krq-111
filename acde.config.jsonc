@@ -1,16 +1,200 @@
 {
   "$schema": "./acde.config.schema.json",
-  // A window app: a plain web page (index.html), with an optional backend in server.ts. System features come from
-  // acde:* modules (import { fs } from 'acde:fs'), granted by capabilities. For editor types write
-  // /// <reference types="@acde/api/app" /> (the app modules; shell modules are only for desktops and their own apps).
+  // A window app: a plain web page (index.html) plus a backend in server.ts.
+  // System features come from acde:* modules, granted by capabilities.
   "type": "app",
   "id": "immich",
   "label": "Immich",
   // icon: a freedesktop icon name, or an .svg / .png in the project (copied into the package at build time).
   "icon": "icon.svg",
   "entry": "index.html",
-  // capabilities: the system features the app uses.
   "capabilities": {},
+
+  // 后端：Bun 进程内的 HTTP 服务。PostgreSQL 用 PGlite（PostgreSQL 19 编译成
+  // WebAssembly）随包带上，集群与媒体文件都落在 ACDE_APP_DATA 下。
+  "backend": {
+    "entry": "src/server.ts",
+    "port": 3000,
+    "files": [
+      "src/backend/vendor/pglite",
+      "src/backend/vendor/pgdata.template.gz",
+      "src/backend/db/migrations"
+    ]
+  },
+
+  // 总管调用的功能。处理函数在页面里用 acde:actions 的 actions.handle 登记，
+  // 真正的读写走随包后端的 /api。
+  "actions": [
+    {
+      "name": "search_assets",
+      "description": "按关键词、城市、类型或拍摄时间筛选照片与视频，返回匹配的资产列表（id、文件名、拍摄时间、城市、标签）。用于「找 2024 年在冰岛拍的照片」这类请求。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "description": "关键词，匹配文件名、描述、城市、相机型号与标签" },
+          "city": { "type": "string", "description": "城市名，例如「上海」" },
+          "kind": { "type": "string", "enum": ["photo", "video"], "description": "只看照片或只看视频" },
+          "from": { "type": "string", "description": "起始日期，ISO 8601，例如 2024-01-01" },
+          "to": { "type": "string", "description": "结束日期，ISO 8601" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "最多返回多少条，默认 50" }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": { "type": "integer" },
+          "assets": { "type": "array", "items": { "type": "object" } }
+        },
+        "required": ["count", "assets"]
+      },
+      "annotations": { "toolRisk": "readOnly" }
+    },
+    {
+      "name": "get_asset",
+      "description": "取一张照片或视频的完整信息：文件名、拍摄时间、尺寸、相机与镜头、ISO、光圈、快门、焦距、GPS、标签。用于「这张照片用什么参数拍的」。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assetId": { "type": "string", "description": "资产 id（uuid），来自 search_assets 的结果" }
+        },
+        "required": ["assetId"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "asset": { "type": "object" } },
+        "required": ["asset"]
+      },
+      "annotations": { "toolRisk": "readOnly" }
+    },
+    {
+      "name": "library_stats",
+      "description": "图库总览：照片数、视频数、收藏数、归档数、回收站数、占用字节数，以及每个城市的照片数。用于「我的图库现在有多少张照片」。",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "assets": { "type": "integer" },
+          "photos": { "type": "integer" },
+          "videos": { "type": "integer" },
+          "favorites": { "type": "integer" },
+          "bytes": { "type": "number" },
+          "cities": { "type": "array", "items": { "type": "object" } }
+        },
+        "required": ["assets", "photos", "videos"]
+      },
+      "annotations": { "toolRisk": "readOnly" }
+    },
+    {
+      "name": "list_albums",
+      "description": "列出所有相册：名字、照片数、所有者、是否已共享、分享链接是否开启。",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "albums": { "type": "array", "items": { "type": "object" } } },
+        "required": ["albums"]
+      },
+      "annotations": { "toolRisk": "readOnly" }
+    },
+    {
+      "name": "create_album",
+      "description": "新建一个相册，可以顺带把若干资产放进去。用于「把这些照片做成一个叫冲绳的相册」。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "相册名字，1–80 个字符" },
+          "description": { "type": "string", "description": "相册描述，可省略" },
+          "assetIds": { "type": "array", "items": { "type": "string" }, "description": "要加入相册的资产 id 列表" }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "album": { "type": "object" } },
+        "required": ["album"]
+      },
+      "annotations": { "toolRisk": "risky" }
+    },
+    {
+      "name": "add_assets_to_album",
+      "description": "把若干照片或视频加进一个已有相册。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albumId": { "type": "string", "description": "相册 id，来自 list_albums" },
+          "assetIds": { "type": "array", "items": { "type": "string" }, "description": "资产 id 列表" }
+        },
+        "required": ["albumId", "assetIds"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "added": { "type": "integer" } },
+        "required": ["added"]
+      },
+      "annotations": { "toolRisk": "risky" }
+    },
+    {
+      "name": "share_album_with_user",
+      "description": "把一个相册分享给站内另一个用户（按邮箱找人）。这是 Immich 的「相册共享」在总管里的入口。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "albumId": { "type": "string", "description": "相册 id" },
+          "userEmail": { "type": "string", "description": "被分享用户的邮箱" },
+          "role": { "type": "string", "enum": ["viewer", "editor"], "description": "viewer 只读，editor 可加图，默认 viewer" }
+        },
+        "required": ["albumId", "userEmail"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "album": { "type": "object" } },
+        "required": ["album"]
+      },
+      "annotations": { "toolRisk": "risky" }
+    },
+    {
+      "name": "set_favorite",
+      "description": "把若干照片标为收藏或取消收藏。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assetIds": { "type": "array", "items": { "type": "string" }, "description": "资产 id 列表" },
+          "favorite": { "type": "boolean", "description": "true 收藏，false 取消收藏，默认 true" }
+        },
+        "required": ["assetIds"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "updated": { "type": "integer" } },
+        "required": ["updated"]
+      },
+      "annotations": { "toolRisk": "risky" }
+    },
+    {
+      "name": "trash_assets",
+      "description": "把若干照片移入回收站（30 天内可恢复）。会改动数据，调用前需要用户确认。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assetIds": { "type": "array", "items": { "type": "string" }, "description": "资产 id 列表" }
+        },
+        "required": ["assetIds"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": { "count": { "type": "integer" } },
+        "required": ["count"]
+      },
+      "annotations": { "destructive": true, "toolRisk": "destructive" }
+    }
+  ],
+
   "optional": [],
   "services": [],
   "requests": [],
