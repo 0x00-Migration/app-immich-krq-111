@@ -36,6 +36,38 @@
 
 **不迁移的部分**，如实说明：机器学习、智能搜索、人脸聚类关闭（清单要求）；没有手机 App、OAuth、伙伴图库同步、服务端转码（`sharp` / `ffmpeg` 是原生二进制，装不进包）。
 
+## 与上游的对应关系
+
+按功能迁移最容易含糊的地方是「到底和上游对得上多少」。这里逐表列出来，包括不一致的那几处，方便对着上游 `server/src/schema/tables/` 一眼核对。
+
+| 上游（基线 `b6b4b80`） | 这里 | 说明 |
+| --- | --- | --- |
+| `album` | `album` | `owner_id` / `name` / `description` / 封面；上游的 `isActivityEnabled`、`order` 未做 |
+| `asset` | `asset` | 主表；`checksum` 由上游的 `bytea` + 算法枚举改为十六进制 `text`（只用来比对重复文件） |
+| `asset_exif`（独立表） | 并进 `asset` 的内联列 | 单机单库、列数有限，省一次 join；`make` `model` `lens` `iso` `f_number` `exposure` `focal` `latitude` `longitude` 字段含义对齐 |
+| `asset_file`（thumbnail / preview / original 三类） | `asset.thumb_path` / `poster_path` / `original_path` | 每类只留一份，不做多档转码 |
+| `album_asset` | `album_asset` | 多了 `added_at` |
+| `album_user`（`viewer` / `editor`） | `album_user`（`viewer` / `editor`） | 角色取值一致；第 4 条核心功能「分享给另一个用户」就落在这张表 |
+| `user` | `app_user` | `user` 是 PostgreSQL 保留字，改名；字段对得上（邮箱唯一、口令哈希、管理员位） |
+| `session` | `session` | 只存令牌的哈希，不存明文 |
+| `shared_link` + `shared_link_asset` | `album` 上的 `share_slug` / `share_password_hash` / `share_expires_at` | 一个相册一条链接就够用；不支持上游那种「只共享若干张照片」的链接 |
+| `tag` / `tag_asset` | `tag` / `asset_tag` | 只留名字与颜色；上游的层级标签 `tag_closure` 未做 |
+| `asset_face` + `person` | `asset_person` + `person` | 没有人脸检测（清单要求关掉机器学习），关联由演示数据预置 |
+| `system_metadata` | `app_setting` | 同样是 k/v + `jsonb` |
+| ——（上游无对应） | `import_job` | 新功能②「上传记录」的落点 |
+
+**整类没建的**：上游的 `*_audit` 审计表（当前实现没有多人协作的审计需求）、`asset_ocr`、`smart_search`、`stack`、`video_stream`、`workflow*`、`library`、`geodata_places`、`sync_checkpoint`、`memory*`（「回忆」在这里由前端按年份现算，不落表）。
+
+**自己核对的方法**：
+
+```sh
+# 这个项目的全部表
+grep -n "create table" src/backend/db/migrations/001-core.sql
+
+# 上游基线有哪些表
+gh api "repos/immich-app/immich/contents/server/src/schema/tables?ref=b6b4b80df113656bfa4872cab31c7319e89438a9" --jq '.[].name'
+```
+
 ## 服务
 
 一个都不用到机器上装。
@@ -161,6 +193,7 @@ acdev action immich share_album_with_user '{"albumId":"<albumId>","userEmail":"l
 - 没有服务端转码与缩略图生成，浏览器解不开的格式（如 HEIC）会导入失败并在「上传记录」里写明原因。
 - 没有机器学习：不做人脸聚类、智能搜索；「人物」页是演示库里预置的人。
 - 单机单进程：数据只在本机的 `ACDE_APP_DATA` 下，没有多端同步。
+- 数据模型与上游有六处结构性偏差（EXIF 内联、`checksum` 类型、`user` / `system_metadata` 改名、公开链接不立表、没有 `asset_face`）；逐条见上面的「与上游的对应关系」，没有藏着。
 - 演示库的照片是程序化绘制的（没有真实文件），所以它们的「原始文件」下载不可用；上传的照片与视频是真实文件。
 - `upload_asset` 的 base64 入口只适合小图（命令行实测 700 KB 会超时）；大文件请用 `sourceUrl`，由后端代取（限 64 MB、20 s 超时）。
 - 公开链接的 `?share=` 地址适合给对方在浏览器里打开；应用窗口没有地址栏，站内只能用「预览」进 `#/public/<slug>`。
