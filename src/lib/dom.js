@@ -18,6 +18,16 @@ export function h(tag, attrs = {}, ...children) {
     if (child === null || child === undefined || child === false) continue;
     el.append(child.nodeType ? child : document.createTextNode(String(child)));
   }
+  // 总管读的是语义（角色 + 名字），不是像素：纯图标按钮和没有 label 的输入框
+  // 用 title / placeholder 兜底出一个可访问名，免得界面上出现"无名按钮"。
+  if (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby')) {
+    if (tag === 'button' && !el.textContent.trim()) {
+      const name = el.getAttribute('title');
+      if (name) el.setAttribute('aria-label', name);
+    } else if ((tag === 'input' || tag === 'textarea') && el.getAttribute('placeholder')) {
+      el.setAttribute('aria-label', el.getAttribute('placeholder'));
+    }
+  }
   return el;
 }
 
@@ -82,16 +92,39 @@ export function lazyImg(asset, { width = 380, face = false, cls = '', alt = '', 
   return img;
 }
 
-/* ---------------- modal shell ---------------- */
-let modalCount = 0;
+/* ---------------- clickable non-button surfaces ---------------- */
+
+/**
+ * 让一个 div 表面变成有语义的可点对象：角色、名字、键盘都能用。
+ * 总管按语义树操作，看不到鼠标，只认 role + name。
+ */
+export function clickable(el, label, { pressed } = {}) {
+  el.setAttribute('role', 'button');
+  el.setAttribute('tabindex', '0');
+  if (label) el.setAttribute('aria-label', label);
+  if (pressed !== undefined) el.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+  el.addEventListener('keydown', (e) => {
+    if (e.target !== el) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
+  });
+  return el;
+}
+
+/* ---------------- modal shell ---------------- */let modalCount = 0;
+let modalSeq = 0;
 
 export function openModal({ title, body, footer, width = 560, onClose, headExtra } = {}) {
   const backdrop = h('div', { class: 'modal-backdrop' });
-  const head = h('div', { class: 'modal-head' }, h('h3', { text: title || '' }));
+  const titleId = `modal-title-${++modalSeq}`;
+  const head = h('div', { class: 'modal-head' }, h('h3', { id: titleId, text: title || '' }));
   if (headExtra) head.append(headExtra);
   const closeBtn = h('button', { class: 'icon-btn', 'aria-label': t('common.close'), onclick: () => close() }, icon('close'));
   head.append(closeBtn);
-  const card = h('div', { class: 'modal', role: 'dialog', style: { width: `${width}px` } },
+  const card = h('div', {
+    class: 'modal', role: 'dialog', 'aria-modal': 'true',
+    'aria-labelledby': title ? titleId : null,
+    style: { width: `${width}px` },
+  },
     head,
     h('div', { class: 'modal-body' }, body || ''),
     footer ? h('div', { class: 'modal-foot' }, footer) : null,
@@ -170,13 +203,14 @@ export function closeMenu() {
 }
 export function openMenu(anchor, items) {
   closeMenu();
-  const menu = h('div', { class: 'menu', role: 'menu' });
+  const menu = h('div', { class: 'menu', role: 'menu', 'aria-label': t('common.more') });
   for (const item of items) {
     if (!item) continue;
     if (item.sep) { menu.append(h('div', { class: 'msep' })); continue; }
-    if (item.head) { menu.append(h('div', { class: 'mhead', text: item.head })); continue; }
+    if (item.head) { menu.append(h('div', { class: 'mhead', 'aria-hidden': 'true', text: item.head })); continue; }
     menu.append(h('button', {
       class: item.danger ? 'danger' : '',
+      role: 'menuitem',
       onclick: (e) => { e.stopPropagation(); closeMenu(); item.onSelect?.(); },
     }, item.icon ? icon(item.icon) : null, h('span', { text: item.label })));
   }

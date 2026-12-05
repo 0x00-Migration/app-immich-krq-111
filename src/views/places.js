@@ -1,4 +1,4 @@
-import { h, icon, lazyImg } from '../lib/dom.js';
+import { h, icon, lazyImg, clickable } from '../lib/dom.js';
 import { t, fmtNumber } from '../i18n.js';
 import { library, state } from '../state.js';
 import { cities, cityById } from '../data.js';
@@ -25,7 +25,7 @@ export function placesView() {
     const topScene = Object.entries(sceneCount).sort((a, b) => b[1] - a[1])[0]?.[0];
     const cover = assets.find((a) => a.scene === topScene) || assets[0]
       || { id: 'x', ar: 1.5, scene: 'moment', seed: 1 };
-    grid.append(h('div', {
+    grid.append(clickable(h('div', {
       class: 'place-card',
       onclick: () => { location.hash = `#/place/${city.key}`; },
     },
@@ -34,7 +34,7 @@ export function placesView() {
     h('div', { class: 'pl-info' },
       h('div', {}, h('b', { text: city.name }), h('div', { class: 'pl-sub', text: `${city.region}, ${city.country}` })),
       h('span', { text: t('places.assets', { n: fmtNumber(assets.length) }) }),
-    )));
+    )), `${city.name} · ${t('places.assets', { n: fmtNumber(assets.length) })}`));
   }
   root.append(grid);
   return { el: root };

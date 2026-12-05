@@ -1,4 +1,4 @@
-import { h, icon, faceUrl, openMenu, openModal, toast } from '../lib/dom.js';
+import { h, icon, faceUrl, openMenu, openModal, toast, clickable } from '../lib/dom.js';
 import { t, fmtNumber } from '../i18n.js';
 import { peopleList, personName, renamePerson, mergePerson, hidePerson, state } from '../state.js';
 import { createGrid, emptyState } from './grid.js';
@@ -19,14 +19,14 @@ export function peopleView() {
   const grid = h('div', { class: 'people-grid' });
   for (const person of list) {
     const face = h('div', { class: 'person-face' }, h('img', { src: faceUrl(person, 240), alt: personName(person), loading: 'lazy' }));
-    const card = h('div', {
+    const card = clickable(h('div', {
       class: 'person-card',
       onclick: () => { location.hash = `#/person/${person.id}`; },
     },
     face,
     h('div', { class: 'p-name', text: personName(person) }),
     h('div', { class: 'p-count', text: t('people.assets', { n: fmtNumber(person.count) }) }),
-    );
+    ), `${personName(person)} · ${t('people.assets', { n: fmtNumber(person.count) })}`);
     const more = h('button', {
       class: 'person-more icon-btn', title: t('common.more'),
       onclick: (e) => {

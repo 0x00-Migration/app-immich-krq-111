@@ -127,27 +127,31 @@ export function createApi(context: ApiContext) {
     }
     if (downloadName) headers['content-disposition'] = `inline; filename*=UTF-8''${encodeURIComponent(downloadName)}`
 
+    // 用 node:fs 读字节，不碰 Bun.file：运行时的后端沙箱里没有 Bun 全局，
+    // 只有 dev-server（真 Bun）才认它。视频拖动依赖下面的 206 分支。
+    const bytes = await readFile(absolute)
+
     if (range) {
       const match = /bytes=(\d*)-(\d*)/.exec(range)
       if (match) {
         const start = match[1] ? Number(match[1]) : 0
-        const end = match[2] ? Math.min(Number(match[2]), info.size - 1) : info.size - 1
+        const end = match[2] ? Math.min(Number(match[2]), bytes.byteLength - 1) : bytes.byteLength - 1
         if (start <= end) {
-          const blob = Bun.file(absolute).slice(start, end + 1)
-          return new Response(blob, {
+          const chunk = bytes.subarray(start, end + 1)
+          return new Response(chunk, {
             status: 206,
             headers: {
               ...headers,
-              'content-range': `bytes ${start}-${end}/${info.size}`,
-              'content-length': String(end - start + 1),
+              'content-range': `bytes ${start}-${end}/${bytes.byteLength}`,
+              'content-length': String(chunk.byteLength),
             },
           })
         }
       }
     }
 
-    return new Response(Bun.file(absolute), {
-      headers: { ...headers, 'content-length': String(info.size) },
+    return new Response(bytes, {
+      headers: { ...headers, 'content-length': String(bytes.byteLength) },
     })
   }
 
@@ -465,6 +469,35 @@ export function createApi(context: ApiContext) {
 
     const user = await currentUser(request)
     if (!user) return fail('unauthorized', '未登录', 401)
+
+    /* ------------------------- remote media fetch ------------------------ */
+
+    // 总管的 upload_asset 可以给一个地址，而不是把字节塞进参数：页面拿不到
+    // 跨域的字节，后端可以（出站走系统代理）。只带图片和视频，限时限量。
+    if (path === '/api/fetch-remote' && method === 'GET') {
+      const target = url.searchParams.get('url') ?? ''
+      if (!/^https?:\/\//i.test(target)) return fail('bad_url', '只支持 http 与 https 地址')
+
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 20000)
+      try {
+        const remote = await fetch(target, { signal: controller.signal, redirect: 'follow' })
+        if (!remote.ok) return fail('fetch_failed', `对方返回 ${remote.status}`, 502)
+        const type = (remote.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+        if (!type.startsWith('image/') && !type.startsWith('video/')) {
+          return fail('bad_type', `这个地址给的不是图片或视频（${type || '未知类型'}）`, 415)
+        }
+        const bytes = await remote.arrayBuffer()
+        if (bytes.byteLength > 64 * 1024 * 1024) return fail('too_large', '超过 64 MB', 413)
+        return new Response(bytes, {
+          headers: { 'content-type': type, 'cache-control': 'no-store', 'content-length': String(bytes.byteLength) },
+        })
+      } catch (error) {
+        return fail('fetch_failed', error instanceof Error ? error.message : '取不到这个地址', 502)
+      } finally {
+        clearTimeout(timer)
+      }
+    }
 
     /* ------------------------------- users ------------------------------ */
 

@@ -1,4 +1,4 @@
-import { h, icon, lazyImg, openModal, openMenu, toast, confirmDialog } from '../lib/dom.js';
+import { h, icon, lazyImg, openModal, openMenu, toast, confirmDialog, clickable } from '../lib/dom.js';
 import { t, fmtNumber, fmtShortDate } from '../i18n.js';
 import {
   state, albumAssets, createAlbum, renameAlbum, deleteAlbum, addToAlbum, removeFromAlbum,
@@ -30,10 +30,10 @@ export function albumsView() {
 
 export function albumCard(album) {
   const items = albumAssets(album);
-  const card = h('div', {
+  const card = clickable(h('div', {
     class: 'album-card',
     onclick: () => { location.hash = `#/album/${album.id}`; },
-  });
+  }), `${album.name}${album.shared ? ` · ${t('albums.shared')}` : ''} · ${t('common.items', { n: items.length })}`);
   const cover = h('div', { class: 'album-cover' });
   if (items.length) {
     cover.append(lazyImg(items[0], { width: 480 }));
@@ -196,6 +196,11 @@ function shareAlbum(album) {
         class: 'btn btn-sm',
         onclick: () => { revokeLink(link.id, album.id); setTimeout(showLink, 120); },
       }, t('share.revoke')),
+      h('button', {
+        class: 'btn btn-sm',
+        title: t('share.previewHint'),
+        onclick: () => { modal.close(); location.hash = `#/public/${link.id}`; },
+      }, icon('eye'), t('share.preview')),
     );
   };
   showLink();
@@ -219,12 +224,13 @@ function shareAlbum(album) {
     existing ? null : h('p', { class: 'share-hint', text: t('share.linkNote') }),
   );
 
-  return openModal({
+  const modal = openModal({
     title: t('albums.share'),
     body,
     footer: [h('button', { class: 'btn btn-ghost', text: t('common.close'), onclick: () => modal.close() })],
     width: 520,
   });
+  return modal;
 }
 
 /** 管理员在现场建第二个账号，才能把相册分享给「另一个用户」。 */
@@ -271,11 +277,14 @@ function pickAssets(album) {
   const grid = h('div', { class: 'pick-grid' });
   body.append(h('div', { class: 'pick-toolbar' }, counter), grid);
   for (const asset of pool) {
-    const cell = h('button', { class: 'pick-cell' }, lazyImg(asset, { width: 180 }));
+    const cell = h('button', {
+      class: 'pick-cell', 'aria-label': asset.filename || asset.id, 'aria-pressed': 'false',
+    }, lazyImg(asset, { width: 180 }));
     cell.addEventListener('click', () => {
       if (chosen.has(asset.id)) chosen.delete(asset.id);
       else chosen.add(asset.id);
       cell.classList.toggle('on', chosen.has(asset.id));
+      cell.setAttribute('aria-pressed', chosen.has(asset.id) ? 'true' : 'false');
       counter.textContent = t('common.items', { n: chosen.size });
     });
     grid.append(cell);

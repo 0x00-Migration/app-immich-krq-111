@@ -39,11 +39,47 @@ async function reload() {
   mount();
 }
 
+/**
+ * 应用内的公开页路由。窗口没有地址栏，`?share=` 这种真地址只能给外部浏览器用；
+ * 站内预览走 `#/public/<slug>`，从分享弹窗的「预览」按钮进来。
+ */
+function publicFromHash() {
+  const match = /^#\/public\/([A-Za-z0-9_-]{6,40})(?:\?(?:.*&)?code=([^&]*))?$/.exec(location.hash);
+  return match ? { slug: match[1], code: match[2] ? decodeURIComponent(match[2]) : undefined } : null;
+}
+
+async function showPublic(slug, code) {
+  // 公开页把 shell 顶掉了。此时任何离开 #/public/ 的 hash 变化都要把应用挂回来，
+  // 否则从公开页回到 #/photos 会停在空页面上（窗口没有地址栏，也没有后退键）。
+  if (!window.__immichPublicWatch) {
+    window.__immichPublicWatch = () => {
+      if (!location.hash.startsWith('#/public/')) location.reload();
+    };
+    window.addEventListener('hashchange', window.__immichPublicWatch);
+  }
+  await renderPublicAlbum(root, slug, code, {
+    // 交给上面那个 hashchange：它会把整页重新挂回来。
+    onBack: () => { location.hash = '#/albums'; },
+  });
+}
+
+// shell 里的 hashchange 也要能用（从相册页点预览时 shell 还挂着）。
+window.__immich = { openPublic: (slug, code) => showPublic(slug, code) };
+
 async function boot() {
   const params = new URLSearchParams(location.search);
-  const share = params.get('share');
+  const fromHash = publicFromHash();
+  const share = params.get('share') || fromHash?.slug;
   if (share) {
-    await renderPublicAlbum(root, share, params.get('code'));
+    await renderPublicAlbum(root, share, params.get('code') || fromHash?.code, {
+      onBack: fromHash ? () => { location.hash = '#/albums'; } : null,
+    });
+    if (fromHash && !window.__immichPublicWatch) {
+      window.__immichPublicWatch = () => {
+        if (!location.hash.startsWith('#/public/')) location.reload();
+      };
+      window.addEventListener('hashchange', window.__immichPublicWatch);
+    }
     return;
   }
 

@@ -13,6 +13,8 @@
  */
 
 import { api } from './api.js';
+import { prepareUpload } from './lib/prepare.js';
+import { addAssets } from './state.js';
 
 const ok = (output) => ({ ok: true, output });
 const bad = (code, message) => ({ error: { code, message } });
@@ -121,6 +123,52 @@ const getAsset = async (args) => {
   return { asset: full(asset) };
 };
 
+// 核心功能 2：把一张图/一段视频放进图库（内容走 base64，不依赖文件选择器）
+const uploadAsset = async (args) => {
+  const fileName = String(args.fileName ?? '').trim();
+  const mimeType = String(args.mimeType ?? '').trim();
+  if (!fileName) throw fail('需要 fileName');
+  if (!mimeType) throw fail('需要 mimeType');
+  const sourceUrl = String(args.sourceUrl ?? '').trim();
+  const raw = String(args.dataBase64 ?? '').replace(/^data:[^,]*,/, '').trim();
+  if (!sourceUrl && !raw) throw fail('需要 dataBase64 或 sourceUrl 其中之一');
+
+  let body;
+  let type = mimeType;
+  if (sourceUrl) {
+    // 大图走地址：页面不跨域取字节（会被拦），让后端代理去取。
+    const response = await fetch(`/api/fetch-remote?url=${encodeURIComponent(sourceUrl)}`, {
+      credentials: 'same-origin',
+    });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      throw fail(detail?.error?.message || `取不到那个地址（HTTP ${response.status}）`, 'fetch_failed');
+    }
+    body = await response.blob();
+    type = body.type || mimeType;
+  } else {
+    if (raw.length > 24_000_000) throw fail('内容太大，单次上限约 16 MB；更大的图用 sourceUrl', 'too_large');
+    let binary;
+    try {
+      binary = atob(raw);
+    } catch {
+      throw fail('dataBase64 不是合法的 base64', 'bad_args');
+    }
+    body = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) body[i] = binary.charCodeAt(i);
+  }
+
+  // 和界面上的「上传」走同一条管线：缩略图、EXIF、上传记录都由后端落盘。
+  const file = new File([body], fileName, {
+    type,
+    lastModified: args.takenAt ? new Date(args.takenAt).getTime() : Date.now(),
+  });
+  const form = await prepareUpload(file);
+  const payload = await api.upload(form);
+  addAssets([payload.asset]);
+  return { assetId: payload.asset.id, asset: brief(payload.asset) };
+};
+
 const libraryStats = async () => {
   const payload = await api.stats();
   const stats = payload.stats ?? {};
@@ -211,6 +259,7 @@ export const ACTION_NAMES = [
   'share_album_with_user',
   'set_favorite',
   'trash_assets',
+  'upload_asset',
 ];
 
 /**
@@ -246,6 +295,7 @@ export async function registerActions() {
   add('share_album_with_user', guard(shareAlbumWithUser));
   add('set_favorite', guard(setFavorite));
   add('trash_assets', guard(trashAssets));
+  add('upload_asset', guard(uploadAsset));
 
   if (registered.length) console.info(`[immich] ${registered.length}/${ACTION_NAMES.length} actions registered`);
   return registered;

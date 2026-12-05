@@ -120,8 +120,14 @@ export function renderLogin(root, onDone, options = {}) {
   email.focus();
 }
 
-/** Public album page behind `?share=<slug>` — 新功能的一部分。 */
-export async function renderPublicAlbum(root, slug, code) {
+/**
+ * Public album page. Two ways in:
+ * - `?share=<slug>`（真地址，外部浏览器用）
+ * - `#/public/<slug>`（应用内预览；Dopame 窗口没有地址栏，只能这样打开）
+ * 传了 onBack 就是应用内模式：访问码提交后原地重绘，并给一个「返回」。
+ */
+export async function renderPublicAlbum(root, slug, code, options = {}) {
+  const { onBack } = options;
   const card = h('div', { class: 'auth-card share-card' });
   const screen = h('div', { class: 'auth-screen share-screen' }, card);
   root.textContent = '';
@@ -132,6 +138,12 @@ export async function renderPublicAlbum(root, slug, code) {
     h('div', {}, h('div', { class: 'auth-app', text: t('app.name') }),
       h('div', { class: 'auth-version', text: t('share.publicTitle') })),
   ));
+
+  if (onBack) {
+    card.append(h('button', {
+      class: 'btn btn-ghost share-back', onclick: () => onBack(),
+    }, icon('arrow-left'), h('span', { text: t('common.back') })));
+  }
 
   let payload;
   try {
@@ -153,8 +165,13 @@ export async function renderPublicAlbum(root, slug, code) {
         class: 'auth-form',
         onsubmit: (event) => {
           event.preventDefault();
+          const entered = input.value.trim();
+          if (onBack) {
+            void renderPublicAlbum(root, slug, entered, options);
+            return;
+          }
           const next = new URL(location.href);
-          next.searchParams.set('code', input.value);
+          next.searchParams.set('code', entered);
           location.href = next.toString();
         },
       }, input, h('button', { class: 'btn btn-primary auth-submit', type: 'submit' }, h('span', { text: t('share.open') }))),

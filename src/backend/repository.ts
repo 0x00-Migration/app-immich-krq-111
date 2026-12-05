@@ -71,6 +71,7 @@ export function mapAsset(row: Record<string, any>) {
     fileName: row.file_name,
     mimeType: row.mime_type ?? undefined,
     byteSize: Number(row.byte_size) || 0,
+    checksum: row.checksum ?? null,
     duration: row.duration_ms ? Math.round(Number(row.duration_ms) / 1000) : null,
     isVideo: row.kind === 'video',
     camera: {

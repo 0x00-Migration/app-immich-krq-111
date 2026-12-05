@@ -1,4 +1,4 @@
-import { h, icon, lazyImg, faceUrl, toast } from '../lib/dom.js';
+import { h, icon, lazyImg, faceUrl, toast, clickable } from '../lib/dom.js';
 import { t, fmtNumber, fmtShortDate } from '../i18n.js';
 import { library, peopleList, personName, state, pushRecent, isFav } from '../state.js';
 import { cities, SCENE_LABEL_KEY, sceneCounts, cameraCounts } from '../data.js';
@@ -79,7 +79,8 @@ export function exploreView({ query = '' } = {}) {
 
   function chip(label, count, on, onclick, iconName) {
     return h('button', {
-      class: `chip${on ? ' on' : ''}`, onclick,
+      class: `chip${on ? ' on' : ''}`, onclick, 'aria-pressed': on ? 'true' : 'false',
+      'aria-label': count != null ? `${label} · ${t('common.items', { n: count })}` : label,
     }, iconName ? icon(iconName) : null, h('span', { text: label }), count != null ? h('span', { class: 'chip-count', text: fmtNumber(count) }) : null);
   }
 
@@ -107,8 +108,8 @@ export function exploreView({ query = '' } = {}) {
       update();
     })));
 
-    const from = h('input', { class: 'input', type: 'date', value: filters.from, onchange: (e) => { filters.from = e.target.value; update(); } });
-    const to = h('input', { class: 'input', type: 'date', value: filters.to, onchange: (e) => { filters.to = e.target.value; update(); } });
+    const from = h('input', { class: 'input', type: 'date', value: filters.from, 'aria-label': t('search.dateFrom'), onchange: (e) => { filters.from = e.target.value; update(); } });
+    const to = h('input', { class: 'input', type: 'date', value: filters.to, 'aria-label': t('search.dateTo'), onchange: (e) => { filters.to = e.target.value; update(); } });
     filterPanel.append(
       h('div', { class: 'filter-group' },
         h('span', { class: 'fg-title', text: t('search.dateFrom') }),
@@ -141,13 +142,13 @@ export function exploreView({ query = '' } = {}) {
     const placeRow = h('div', { class: 'place-grid' });
     cities.slice(0, 6).forEach((city) => {
       const cover = library().find((a) => a.city === city.key);
-      placeRow.append(h('div', {
+      placeRow.append(clickable(h('div', {
         class: 'place-card',
         onclick: () => { filters.cities.add(city.key); update(); },
       }, lazyImg(cover, { width: 480 }), h('div', { class: 'pl-info' },
         h('div', {}, h('b', { text: city.name }), h('div', { class: 'pl-sub', text: `${city.country} · ${city.region}` })),
         h('span', { text: t('places.assets', { n: city.count }) }),
-      )));
+      )), `${city.name} · ${t('places.assets', { n: city.count })}`));
     });
     resultsArea.append(placeRow);
 
@@ -155,9 +156,9 @@ export function exploreView({ query = '' } = {}) {
     const things = h('div', { class: 'thing-grid' });
     Object.entries(sceneCounts).slice(0, 8).forEach(([scene, count]) => {
       const cover = library().find((a) => a.scene === scene);
-      things.append(h('div', {
+      things.append(clickable(h('div', {
         class: 'thing-card', onclick: () => { filters.scenes.add(scene); update(); },
-      }, lazyImg(cover, { width: 320 }), h('span', {}, h('span', { text: t(SCENE_LABEL_KEY[scene]) }), h('small', { text: fmtNumber(count) }))));
+      }, lazyImg(cover, { width: 320 }), h('span', {}, h('span', { text: t(SCENE_LABEL_KEY[scene]) }), h('small', { text: fmtNumber(count) }))), `${t(SCENE_LABEL_KEY[scene])} · ${t('common.items', { n: count })}`));
     });
     resultsArea.append(things);
 
@@ -242,7 +243,7 @@ function sectionHead(title, extra) {
 
 function personCard(person) {
   const coverAsset = library().find((a) => a.people.includes(person.id));
-  return h('div', {
+  return clickable(h('div', {
     class: 'person-card',
     onclick: () => {
       if (coverAsset) openViewer(library().filter((a) => a.people.includes(person.id)), 0);
@@ -251,6 +252,6 @@ function personCard(person) {
   h('div', { class: 'person-face' }, h('img', { src: faceUrl(person, 200), alt: personName(person), loading: 'lazy' })),
   h('div', { class: 'p-name', text: personName(person) }),
   h('div', { class: 'p-count', text: t('people.assets', { n: fmtNumber(person.count) }) }),
-  );
+  ), `${personName(person)} · ${t('people.assets', { n: fmtNumber(person.count) })}`);
 }
 

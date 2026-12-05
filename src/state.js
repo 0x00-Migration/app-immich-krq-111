@@ -127,6 +127,7 @@ export function normalizeAsset(row) {
     description: row.description ?? '',
     fileName: row.fileName,
     byteSize: row.byteSize ?? 0,
+    checksum: row.checksum ?? null,
     source: row.source,
     sharedOnly: Boolean(row.sharedOnly),
     thumbUrl: row.thumbUrl ?? null,
@@ -300,6 +301,42 @@ export function toggleFavorite(ids) {
     }
   }
   return next;
+}
+
+/**
+ * 新功能：把一批项目的拍摄时间整体前移/后移。
+ *
+ * 上游只在单张上改日期；这里给整批一个统一偏移，时间线按新时间重排。
+ * 先改本地（立即看到重排），再逐条写回后端，失败的那条回滚。
+ */
+export function shiftTakenAt(ids, deltaMs) {
+  const list = ids.map((id) => state.assets.find((a) => a.id === id)).filter(Boolean);
+  if (!list.length || !deltaMs) return 0;
+  const before = list.map((asset) => asset.takenAt);
+  const apply = (asset, time) => {
+    asset.takenAt = time;
+    asset.date = new Date(time).toISOString();
+  };
+
+  list.forEach((asset) => apply(asset, (asset.takenAt || Date.now()) + deltaMs));
+  fire('assets');
+
+  if (state.mode === 'server') {
+    list.forEach((asset, index) => {
+      api
+        .patchAsset(asset.id, { takenAt: asset.takenAt })
+        .then((payload) => {
+          replaceAsset(asset.id, payload.asset);
+          fire('assets');
+        })
+        .catch((error) => {
+          apply(asset, before[index]);
+          fire('assets');
+          warn('调整拍摄时间', error);
+        });
+    });
+  }
+  return list.length;
 }
 
 export function archiveAssets(ids, value = true) {

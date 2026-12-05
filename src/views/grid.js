@@ -2,7 +2,8 @@ import { h, icon, openMenu, toast, openModal, copyText, lazyImg, downloadUrl, as
 import { t } from '../i18n.js';
 import {
   state, toggleFavorite, isFav, isArchived, isDeleted, archiveAssets, trashAssets, restoreAssets,
-  deleteForever, addToAlbum, toggleSelection, createLink, albumAssets, createAlbum, daysLeftInTrash,
+  deleteForever, addToAlbum, toggleSelection, clearSelection, createLink, albumAssets, createAlbum,
+  daysLeftInTrash, shiftTakenAt,
 } from '../state.js';
 import { openViewer } from './viewer.js';
 
@@ -136,6 +137,11 @@ export function shareDialog(ids) {
         class: 'btn btn-sm',
         onclick: async () => { await copyText(link.url); toast(t('sharing.linkCopied')); },
       }, icon('link'), t('menu.copyLink')),
+      h('button', {
+        class: 'btn btn-sm',
+        title: t('share.previewHint'),
+        onclick: () => { modal.close(); location.hash = `#/public/${link.id}`; },
+      }, icon('eye'), t('share.preview')),
     );
   };
 
@@ -161,13 +167,91 @@ export function shareDialog(ids) {
   return modal;
 }
 
+/**
+ * 新功能：批量调整拍摄时间。
+ * 上游 Immich 只在单张上改日期；这里给选中的一批一个统一偏移，时间线当场重排。
+ */
+export function timeShiftDialog(ids) {
+  const list = ids.map((id) => state.assets.find((a) => a.id === id)).filter(Boolean);
+  if (!list.length) return null;
+  const first = list[0];
+
+  const amount = h('input', {
+    class: 'input', type: 'number', min: '1', step: '1', value: '1',
+    'aria-label': t('time.amount'), style: { width: '90px' },
+  });
+  const unit = h('select', { class: 'input', 'aria-label': t('time.unit'), style: { width: '110px' } },
+    h('option', { value: '60000', text: t('time.minute') }),
+    h('option', { value: '3600000', text: t('time.hour') }),
+    h('option', { value: '86400000', text: t('time.day') }),
+  );
+  const dir = h('select', { class: 'input', 'aria-label': t('time.direction'), style: { width: '110px' } },
+    h('option', { value: '1', text: t('time.later') }),
+    h('option', { value: '-1', text: t('time.earlier') }),
+  );
+  const preview = h('div', { class: 'share-hint', 'aria-live': 'polite' });
+
+  const delta = () => Math.round(Number(amount.value || 0)) * Number(unit.value) * Number(dir.value);
+  const paintPreview = () => {
+    const shift = delta();
+    const from = new Date(first.takenAt || Date.now());
+    const to = new Date(from.getTime() + shift);
+    preview.textContent = t('time.preview', {
+      name: first.fileName || '',
+      from: from.toLocaleString(),
+      to: to.toLocaleString(),
+    });
+  };
+  amount.addEventListener('input', paintPreview);
+  unit.addEventListener('change', paintPreview);
+  dir.addEventListener('change', paintPreview);
+  paintPreview();
+
+  const modal = openModal({
+    title: t('time.title'),
+    body: h('div', { class: 'share-form' },
+      h('p', { class: 'share-hint', text: t('time.hint', { n: list.length }) }),
+      h('div', { class: 'share-link-form' }, amount, unit, dir),
+      preview,
+    ),
+    footer: [
+      h('button', { class: 'btn btn-ghost', text: t('common.cancel'), onclick: () => modal.close() }),
+      h('button', {
+        class: 'btn btn-primary',
+        onclick: () => {
+          const shift = delta();
+          if (!shift) { toast(t('time.noChange'), { type: 'error' }); return; }
+          shiftTakenAt(ids, shift);
+          toast(t('time.done', { n: list.length }));
+          clearSelection();
+          modal.close();
+        },
+      }, icon('calendar'), t('time.apply')),
+    ],
+    width: 520,
+  });
+  return modal;
+}
+
 export function createTile(asset, list, opts = {}) {
+  const kindLabel = asset.isVideo ? t('viewer.video') : t('nav.photos');
+  const when = new Date(asset.takenAt);
+  const dateLabel = Number.isNaN(when.getTime()) ? '' : when.toISOString().slice(0, 10);
+  const nameLabel = asset.filename || asset.name || `IMG_${String(asset.id).slice(-6)}`;
   const tile = h('div', {
     class: `tile${state.selection.has(asset.id) ? ' selected' : ''}`,
     dataset: { id: asset.id },
+    role: 'button',
+    tabindex: '0',
+    'aria-label': `${nameLabel} · ${kindLabel}${dateLabel ? ` · ${dateLabel}` : ''}`,
+    'aria-pressed': state.selection.has(asset.id) ? 'true' : 'false',
     style: { width: `${opts.width}px`, height: `${opts.height}px` },
   });
   tile._asset = asset;
+  const setSelected = (on) => {
+    tile.classList.toggle('selected', on);
+    tile.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
   const img = lazyImg(asset, { width: 460, alt: '' });
   tile.append(img);
 
@@ -188,7 +272,7 @@ export function createTile(asset, list, opts = {}) {
     onclick: (e) => {
       e.stopPropagation();
       toggleSelection(asset.id, true);
-      tile.classList.toggle('selected', state.selection.has(asset.id));
+      setSelected(state.selection.has(asset.id));
     },
   }, icon('check'));
   if (state.selectionMode) tile.classList.add('selecting');
@@ -225,11 +309,20 @@ export function createTile(asset, list, opts = {}) {
   tile.addEventListener('click', (e) => {
     if (state.selectionMode || e.shiftKey) {
       toggleSelection(asset.id, true);
-      tile.classList.toggle('selected', state.selection.has(asset.id));
+      setSelected(state.selection.has(asset.id));
       return;
     }
     const index = list.findIndex((a) => a.id === asset.id);
     openViewer(list, index >= 0 ? index : 0);
+  });
+
+  // 键盘可达：总管和读屏都靠 Enter / Space 打开，不能只认鼠标。
+  tile.addEventListener('keydown', (e) => {
+    if (e.target !== tile) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      tile.click();
+    }
   });
 
   tile.addEventListener('mouseenter', () => { if (list.length < 60) preloadNeighbours(list, asset.id); });

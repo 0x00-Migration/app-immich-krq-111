@@ -1,4 +1,4 @@
-import { h, icon, lazyImg } from '../lib/dom.js';
+import { h, icon, lazyImg, clickable } from '../lib/dom.js';
 import { t, fmtShortDate, fmtWeekday, fmtNumber } from '../i18n.js';
 import { library, state } from '../state.js';
 import { memories } from '../data.js';
@@ -102,7 +102,7 @@ function buildMemories(mems) {
   const row = h('div', { class: 'memories-row' });
   for (const mem of mems) {
     const cover = mem.cover;
-    const card = h('div', {
+    const card = clickable(h('div', {
       class: 'memory-card',
       onclick: () => openViewer(mem.assets, 0),
     },
@@ -110,7 +110,7 @@ function buildMemories(mems) {
     h('div', { class: 'mem-cap' },
       h('span', { text: t('photos.memoryTitle', { n: new Date().getFullYear() - mem.year }) }),
       h('small', { text: `${mem.assets.length} · ${new Date(cover.takenAt).getFullYear()}` })),
-    );
+    ), `${t('photos.memoryTitle', { n: new Date().getFullYear() - mem.year })} · ${t('common.items', { n: mem.assets.length })}`);
     row.append(card);
   }
   section.append(row);

@@ -1,6 +1,7 @@
 import { h, icon, toast, openModal, openMenu, confirmDialog } from './lib/dom.js';
 import { api } from './api.js';
 import { prepareUpload } from './lib/prepare.js';
+import { makeSamplePhoto, makeSampleVideo } from './lib/sample.js';
 import { t, locale, fmtNumber, setLocale, refreshFormatters } from './i18n.js';
 import {
   state, bus, stats, library, selectionIds, clearSelection, toggleFavorite, archiveAssets, trashAssets,
@@ -15,7 +16,7 @@ import { collectionsView, tagsView } from './views/collections.js';
 import { sharingView } from './views/sharing.js';
 import { adminView } from './views/admin.js';
 import { settingsView } from './views/settings.js';
-import { albumPicker, shareDialog } from './views/grid.js';
+import { albumPicker, shareDialog, timeShiftDialog } from './views/grid.js';
 import { closeViewer, viewerOpen } from './views/viewer.js';
 
 let shellEl = null;
@@ -62,11 +63,19 @@ export function mountShell(root) {
   root.append(buildDropzone());
   root.append(h('input', {
     type: 'file', id: 'file-input', accept: 'image/*,video/*', multiple: true,
+    'aria-label': t('top.upload'),
     style: { display: 'none' }, onchange: (e) => handleFiles([...e.target.files]),
   }));
 
   bus.addEventListener('change', onStateChange);
   window.addEventListener('hashchange', () => {
+    // 应用内预览公开链接：交给外面的路由，别当成本地视图渲染。
+    const pub = /^#\/public\/([A-Za-z0-9_-]{6,40})/.exec(location.hash);
+    if (pub) {
+      if (viewerOpen()) closeViewer();
+      window.__immich?.openPublic?.(pub[1], null);
+      return;
+    }
     if (viewerOpen()) closeViewer();
     if (state.selection.size) clearSelection();
     renderRoute(false);
@@ -163,6 +172,7 @@ function buildSelectionBar() {
     h('button', { class: 'icon-btn', title: t('viewer.favorite'), onclick: () => { const on = toggleFavorite(selectionIds()); toast(on ? t('toast.favOn') : t('toast.favOff')); } }, icon('heart')),
     h('button', { class: 'icon-btn', title: t('viewer.addToAlbum'), onclick: () => albumPicker(selectionIds()) }, icon('albums')),
     h('button', { class: 'icon-btn', title: t('menu.share'), onclick: () => shareDialog(selectionIds()) }, icon('share')),
+    h('button', { class: 'icon-btn', title: t('time.title'), onclick: () => timeShiftDialog(selectionIds()) }, icon('calendar')),
     h('button', { class: 'icon-btn', title: t('menu.archive'), onclick: () => { archiveAssets(selectionIds(), true); toast(t('toast.archived', { n: selectionIds().length })); clearSelection(); } }, icon('archive')),
     h('button', { class: 'icon-btn', title: t('menu.trash'), onclick: () => { trashAssets(selectionIds()); toast(t('toast.trashed', { n: selectionIds().length })); clearSelection(); } }, icon('trash')),
     h('div', { class: 'divider' }),
@@ -226,7 +236,7 @@ function handleFiles(files) {
     fill.style.width = `${Math.round((done / list.length) * 100)}%`;
   };
 
-  (async () => {
+  return (async () => {
     let added = 0;
     for (const file of list) {
       try {
@@ -252,6 +262,36 @@ function handleFiles(files) {
     if (added) toast(t('upload.added', { n: added }));
     setTimeout(() => banner.remove(), 420);
   })();
+}
+
+/**
+ * 示例导入：页面自己画一张照片、录一段视频，走同一条上传管线。
+ *
+ * 系统的文件选择器是总管点不动的（它只能操作页面里的元素），这条路径让
+ * 「上传照片和视频」这条核心功能在没有人工介入时也能完整走一遍。
+ */
+export async function importSamples(button) {
+  if (button) {
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+  }
+  try {
+    const files = [];
+    try {
+      files.push(await makeSamplePhoto());
+    } catch (error) {
+      toast(t('sample.failed', { message: error.message }), { type: 'error' });
+    }
+    const video = await makeSampleVideo();
+    if (video) files.push(video);
+    if (!files.length) return;
+    await handleFiles(files);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  }
 }
 
 /** Static preview without a backend: the file is shown from a blob URL. */
@@ -369,6 +409,10 @@ function renderRoute(keepScroll = true) {
         onclick: enterSelectMode,
       }, icon('select')),
       h('button', { class: 'btn btn-primary', onclick: () => document.querySelector('#file-input')?.click() }, icon('upload'), t('top.upload')),
+      h('button', {
+        class: 'btn', title: t('top.sampleHint'), 'aria-label': t('top.sampleHint'),
+        onclick: (e) => importSamples(e.currentTarget),
+      }, icon('bolt'), t('top.sample')),
     );
   }
   scrollEl.classList.toggle('no-date-groups', !state.settings.dateGroups);

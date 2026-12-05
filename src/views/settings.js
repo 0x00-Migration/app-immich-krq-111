@@ -1,6 +1,6 @@
 import { h, icon, toast, confirmDialog } from '../lib/dom.js';
 import { t, fmtNumber } from '../i18n.js';
-import { state, setSetting, ACCENTS, stats, resetDemo, isServerMode } from '../state.js';
+import { state, setSetting, ACCENTS, stats, resetDemo, isServerMode, library, albumAssets, trashAssets } from '../state.js';
 import { libraryMeta } from '../data.js';
 import { api } from '../api.js';
 
@@ -51,14 +51,21 @@ export function settingsView() {
 
   /* Timeline */
   root.append(sectionTitle(t('settings.timeline')));
-  const groupSwitch = h('button', { class: `switch${state.settings.dateGroups ? ' on' : ''}`, onclick: () => {
-    const next = !state.settings.dateGroups;
-    setSetting('dateGroups', next);
-    groupSwitch.classList.toggle('on', next);
-  } });
+  const groupSwitch = h('button', {
+    class: `switch${state.settings.dateGroups ? ' on' : ''}`,
+    role: 'switch',
+    'aria-checked': state.settings.dateGroups ? 'true' : 'false',
+    'aria-label': t('settings.dateGroups'),
+    onclick: () => {
+      const next = !state.settings.dateGroups;
+      setSetting('dateGroups', next);
+      groupSwitch.classList.toggle('on', next);
+      groupSwitch.setAttribute('aria-checked', next ? 'true' : 'false');
+    },
+  });
   const size = h('input', {
     type: 'range', min: '180', max: '360', step: '20', value: String(state.settings.thumbSize),
-    class: 'range', style: { width: '220px' },
+    class: 'range', style: { width: '220px' }, 'aria-label': t('settings.thumbSize'),
   });
   const sizeLabel = h('span', { class: 'faint', text: `${state.settings.thumbSize}px` });
   let sizeTimer;
@@ -67,7 +74,7 @@ export function settingsView() {
     clearTimeout(sizeTimer);
     sizeTimer = setTimeout(() => setSetting('thumbSize', Number(size.value)), 180);
   });
-  const interval = h('select', { class: 'select', style: { width: '120px' } },
+  const interval = h('select', { class: 'select', style: { width: '120px' }, 'aria-label': t('settings.interval') },
     ...[3, 5, 8, 12].map((n) => h('option', { value: String(n), text: t('settings.seconds', { n }) })),
   );
   interval.value = String(state.settings.slideshow);
@@ -132,6 +139,72 @@ export function settingsView() {
       list.append(h('div', { class: 'faint', text: t('import.empty') }));
     });
   }
+
+  /* Storage check-up —— 新功能：按体积、收藏、相册归属挑出可以先清的项目 */
+  root.append(sectionTitle(t('settings.checkup')));
+
+  const inAlbums = new Set();
+  for (const album of state.albums ?? []) {
+    for (const asset of albumAssets(album)) inAlbums.add(asset.id);
+  }
+
+  const MIN_BYTES = 64 * 1024;
+  const CUTOFF = Date.now() - 365 * 86400000;
+  const candidates = library()
+    .filter((asset) => (asset.byteSize ?? 0) >= MIN_BYTES)
+    .filter((asset) => !asset.favorites && !asset.archived && !inAlbums.has(asset.id))
+    .sort((a, b) => (b.byteSize ?? 0) - (a.byteSize ?? 0));
+
+  const reclaimable = candidates.reduce((sum, asset) => sum + (asset.byteSize ?? 0), 0);
+  const oldOnes = candidates.filter((asset) => (asset.takenAt ?? Date.now()) < CUTOFF).length;
+
+  const dupGroups = new Map();
+  for (const asset of library()) {
+    if (!asset.checksum) continue;
+    const group = dupGroups.get(asset.checksum) ?? [];
+    group.push(asset);
+    dupGroups.set(asset.checksum, group);
+  }
+  const duplicates = [...dupGroups.values()].filter((group) => group.length > 1);
+  const dupSpare = duplicates.flatMap((group) => group.slice(1));
+  const dupBytes = dupSpare.reduce((sum, asset) => sum + (asset.byteSize ?? 0), 0);
+
+  const rows = h('div', { class: 'import-list' });
+  if (!candidates.length) {
+    rows.append(h('div', { class: 'faint', text: t('checkup.empty') }));
+  }
+  for (const asset of candidates.slice(0, 5)) {
+    rows.append(h('div', { class: 'import-row' },
+      h('span', { class: 'import-name', text: asset.fileName || asset.id }),
+      h('span', { class: 'import-detail', text: formatBytes(asset.byteSize ?? 0) }),
+      h('span', { class: 'faint', text: t('checkup.reason') }),
+    ));
+  }
+
+  const cleanup = h('button', {
+    class: 'btn btn-sm btn-danger',
+    disabled: !candidates.length,
+    onclick: async () => {
+      if (!candidates.length) return;
+      const agree = await confirmDialog({
+        title: t('checkup.confirmTitle'),
+        body: t('checkup.confirmBody', { n: candidates.length, size: formatBytes(reclaimable) }),
+        okLabel: t('checkup.clean'),
+      });
+      if (!agree) return;
+      trashAssets(candidates.map((asset) => asset.id));
+      toast(t('checkup.done', { n: candidates.length }));
+    },
+  }, icon('trash'), t('checkup.clean'));
+
+  root.append(h('div', { class: 'card panel' },
+    h('p', { class: 'share-hint', text: t('checkup.hint') }),
+    settingRow(t('checkup.total'), h('span', { class: 'faint', text: formatBytes(stats().storageUsed ?? stats().bytes ?? 0) })),
+    settingRow(t('checkup.candidates'), h('span', { class: 'faint', text: t('checkup.counts', { n: candidates.length, size: formatBytes(reclaimable), old: oldOnes }) })),
+    settingRow(t('checkup.duplicates'), h('span', { class: 'faint', text: t('checkup.dupHint', { groups: duplicates.length, size: formatBytes(dupBytes) }) })),
+    rows,
+    h('div', { class: 'row-right', style: { marginTop: '10px' } }, cleanup),
+  ));
 
   /* Data */
   root.append(sectionTitle(t('settings.data')));
