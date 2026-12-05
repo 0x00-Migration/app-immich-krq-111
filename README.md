@@ -3,6 +3,9 @@
 > 迁移自 [immich-app/immich](https://github.com/immich-app/immich)，自托管照片与视频管理。
 > 现在是一个能装、能用的应用：首次创建管理员、网页上传照片与视频、时间线看 EXIF、建相册并分享给另一个用户，四条都在随包后端上跑通（视频在这个运行时只能存与下载，不能播——见「服务」一节的实测）；另外加了四个原项目没有的功能（公开链接、上传记录、批量调时间、存储体检），总管既能直接调用（10 个功能），也能只靠页面语义把核心功能清单做一遍。
 
+> 平台层面的对接细节单独写在一份文档里——契约、进程、启动路径、数据落点、接口清单、运行时能力
+> 边界，以及一份可复制的自查清单：见 [INTEGRATION.md](./INTEGRATION.md)。
+
 ## 装起来
 
 从一份空目录开始，不需要 Docker、PostgreSQL、Valkey、ffmpeg 或任何系统服务。
@@ -34,7 +37,7 @@ acdev dev            # 打开应用窗口；页面在 http://acde.local/
 | 步骤 | 实测 |
 | --- | --- |
 | `bun install --frozen-lockfile` | 1 s（包已在 bun 缓存里；空缓存时要下载约 20 MB，取决于网络） |
-| `acdev check` | 1 s，`ok: immich, app` + 四条能力齐 |
+| `acdev check` | 1 s，两行 ok：`ok: immich, app (acde.config.jsonc)` 与 `ok: windows (desktop, standalone): every required capability is there` |
 | `acdev build` | 0.6 s，产物 21 MB |
 | `acdev dev` 到页面首帧 | 0.96 s |
 | 到后端就绪（数据库 + 迁移 + 扫描） | 2.0 s |
@@ -264,4 +267,5 @@ acdev action immich share_album_with_user '{"albumId":"<albumId>","userEmail":"l
 - 演示库的照片是程序化绘制的（没有真实文件），所以它们的「原始文件」下载不可用；上传的照片与视频是真实文件。
 - `upload_asset` 的 base64 入口只适合小图（命令行实测 700 KB 会超时）；大文件请用 `sourceUrl`，由后端代取（限 64 MB、20 s 超时）。
 - 公开链接的 `?share=` 地址适合给对方在浏览器里打开；应用窗口没有地址栏，站内只能用「预览」进 `#/public/<slug>`。
+- 用 `acdev action` 调 `trash_assets` 时不会停下来问人：`annotations.destructive` 只是标注，实测在 `approved: false` 下照样执行（进回收站，30 天内可恢复）。界面上的破坏性操作有二次确认，但走 action 通道时，确认责任在调用方。详见 [INTEGRATION.md](./INTEGRATION.md) 第 8.1 节。
 

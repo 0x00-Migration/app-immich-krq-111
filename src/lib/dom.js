@@ -172,7 +172,9 @@ export function confirmDialog({ title, body, okLabel = t('common.delete'), dange
 let toastHost;
 export function toast(message, { type = 'ok', action, timeout = 3400 } = {}) {
   if (!toastHost) {
-    toastHost = h('div', { class: 'toasts' });
+    // 总管与读屏都靠语义拿结果：没有这个 role，上传完成、收藏切换这类反馈
+    // 就只存在于像素里。polite 是为了不打断当前朗读。
+    toastHost = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastHost);
   }
   const el = h('div', { class: `toast ${type === 'error' ? 'err' : ''}` },

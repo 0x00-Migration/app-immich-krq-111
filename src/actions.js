@@ -1,7 +1,7 @@
 /**
  * 总管（agent）调用的功能入口。
  *
- * 9 个功能声明在 acde.config.jsonc 的 `actions` 里；这里用 `acde:actions` 的
+ * 10 个功能声明在 acde.config.jsonc 的 `actions` 里；这里用 `acde:actions` 的
  * `handle('名字', handler)` 逐个登记，handler 再去调随包后端的 /api。参数已按
  * inputSchema 校验过，返回 `{ ok: true, output }` 或 `{ error: { code, message } }`。
  *

@@ -70,14 +70,14 @@
     },
     {
       "name": "upload_asset",
-      "description": "把一张照片或一段视频放进图库：内容用 base64 传，返回资产 id 与尺寸。不需要文件选择器，所以适合把外部拿到的一张图直接入图库。",
+      "description": "把一张照片或一段视频放进图库，返回资产 id 与尺寸。内容用 dataBase64（小图）或 sourceUrl（大图，后端代取）二选一，不需要文件选择器，所以适合把外部拿到的一张图直接入图库。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "fileName": { "type": "string", "description": "文件名，例如 sample.jpg，决定图库里显示的名字" },
           "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "video/mp4", "video/webm"], "description": "文件类型" },
           "dataBase64": { "type": "string", "description": "文件内容的 base64，可带 data: 前缀；适合小图（几十 KB）" },
-          "sourceUrl": { "type": "string", "description": "图片或视频的地址，页面去取字节；大文件用这个，不受参数长度限制" },
+          "sourceUrl": { "type": "string", "description": "图片或视频的地址，后端代取字节；大文件用这个，不受参数长度限制" },
           "takenAt": { "type": "string", "description": "拍摄时间 ISO 8601，可省略，默认现在" }
         },
         "required": ["fileName", "mimeType"],
@@ -104,6 +104,8 @@
           "photos": { "type": "integer" },
           "videos": { "type": "integer" },
           "favorites": { "type": "integer" },
+          "archived": { "type": "integer" },
+          "trash": { "type": "integer" },
           "bytes": { "type": "number" },
           "cities": { "type": "array", "items": { "type": "object" } }
         },
@@ -137,8 +139,11 @@
       },
       "outputSchema": {
         "type": "object",
-        "properties": { "album": { "type": "object" } },
-        "required": ["album"]
+        "properties": {
+          "album": { "type": "object" },
+          "albumId": { "type": "string" }
+        },
+        "required": ["album", "albumId"]
       },
       "annotations": { "toolRisk": "risky" }
     },
@@ -156,8 +161,11 @@
       },
       "outputSchema": {
         "type": "object",
-        "properties": { "added": { "type": "integer" } },
-        "required": ["added"]
+        "properties": {
+          "added": { "type": "integer" },
+          "albumId": { "type": "string" }
+        },
+        "required": ["added", "albumId"]
       },
       "annotations": { "toolRisk": "risky" }
     },
@@ -176,8 +184,11 @@
       },
       "outputSchema": {
         "type": "object",
-        "properties": { "album": { "type": "object" } },
-        "required": ["album"]
+        "properties": {
+          "album": { "type": "object" },
+          "sharedWith": { "type": "object", "description": "被分享的用户与角色" }
+        },
+        "required": ["album", "sharedWith"]
       },
       "annotations": { "toolRisk": "risky" }
     },
@@ -195,7 +206,10 @@
       },
       "outputSchema": {
         "type": "object",
-        "properties": { "updated": { "type": "integer" } },
+        "properties": {
+          "updated": { "type": "integer" },
+          "favorite": { "type": "boolean", "description": "改动后的状态" }
+        },
         "required": ["updated"]
       },
       "annotations": { "toolRisk": "risky" }
@@ -213,7 +227,10 @@
       },
       "outputSchema": {
         "type": "object",
-        "properties": { "count": { "type": "integer" } },
+        "properties": {
+          "count": { "type": "integer" },
+          "restoreWindowDays": { "type": "integer", "description": "回收站保留天数，目前是 30" }
+        },
         "required": ["count"]
       },
       "annotations": { "destructive": true, "toolRisk": "destructive" }

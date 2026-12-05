@@ -5,7 +5,7 @@ import { ensureRuntime } from './backend/runtime'
 import { describeSweep, sweepOrphanFiles } from './backend/sweep'
 
 /**
- * Boot order: data directory and secret first, then PostgreSQL (migrations run
+ * Boot order: data directories first, then PostgreSQL (migrations run
  * inside `openDatabase`), then the HTTP layer. The promise is created once, so
  * concurrent requests share one boot instead of racing the cluster.
  */

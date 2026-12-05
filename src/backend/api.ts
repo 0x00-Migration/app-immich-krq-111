@@ -883,10 +883,13 @@ export function createApi(context: ApiContext) {
         upstream: runtime.upstream,
         boot,
         dataRoot: runtime.dataRoot,
+        // 这一组是「上游要三个服务，这里各是什么」的机器可读回答。写实测，
+        // 不写设想：valkey 没有队列（上传同步写），ffmpeg 不转码，而且这个
+        // 运行时没有视频解码器，播放只能在带解码器的浏览器里发生。
         services: {
           postgresql: 'pglite (PostgreSQL 19, WebAssembly, in-process)',
-          valkey: 'in-process job queue (no external process)',
-          ffmpeg: 'browser decoding for playback; thumbnails rendered on the page',
+          valkey: 'not used: uploads are written synchronously, import_job records the result',
+          ffmpeg: 'not used: no transcode; thumbnails are drawn in the page; playback needs a video decoder the Dopame webview does not ship',
           machineLearning: 'disabled (out of the checklist)',
         },
       })
