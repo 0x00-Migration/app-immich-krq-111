@@ -1,2 +1,5 @@
 node_modules/
 .acde/
+.tools/
+*.local
+_screens/

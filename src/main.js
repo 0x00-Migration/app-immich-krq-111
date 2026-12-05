@@ -1,5 +1,16 @@
-import { locale, t, translate } from './i18n.js'
+import './state.js';
+import { mountShell } from './shell.js';
+import { h } from './lib/dom.js';
 
-translate()
-const time = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date())
-document.querySelector('#status').textContent = t('status', { language: navigator.language, time })
+const root = document.querySelector('#app');
+
+try {
+  mountShell(root);
+} catch (error) {
+  console.error(error);
+  root.textContent = '';
+  root.append(h('div', { class: 'boot' },
+    h('div', { class: 'boot-mark' }),
+    h('span', { text: `Failed to start: ${error?.message || error}` }),
+  ));
+}
