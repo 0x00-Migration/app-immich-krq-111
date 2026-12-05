@@ -15,6 +15,26 @@ function blobOf(canvas, type, quality) {
   return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), type, quality));
 }
 
+/**
+ * 按真实字节判断图片格式，不信 canvas 声明的类型。
+ *
+ * acde 的内嵌 webview 只有 PNG 编码器：toBlob(cb, 'image/jpeg') 仍然返回 PNG
+ * （头 89 50 4e 47）。如果照请求的类型命名，上传的 .jpg 其实是 PNG，后端按文件头
+ * 校验会直接拒绝——冷启动验收里就是这么炸的。这里读前几个字节再决定扩展名与
+ * MIME，服务端的严格校验不用放松。
+ */
+async function sniffImageType(blob) {
+  const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+  const at = (i) => head[i] ?? -1;
+  if (at(0) === 0xff && at(1) === 0xd8) return { mime: 'image/jpeg', ext: 'jpg' };
+  if (at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47) return { mime: 'image/png', ext: 'png' };
+  if (at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46 && at(8) === 0x57) {
+    return { mime: 'image/webp', ext: 'webp' };
+  }
+  const declared = (blob.type || '').split(';')[0];
+  return { mime: declared || 'application/octet-stream', ext: 'bin' };
+}
+
 /** 一张 1800px 宽的照片，和演示库同一套画法，看起来像真照片。 */
 export async function makeSamplePhoto(seed = Date.now() % 100000) {
   const scenes = ['beach', 'forest', 'city', 'field', 'arch', 'moment'];
@@ -22,8 +42,9 @@ export async function makeSamplePhoto(seed = Date.now() % 100000) {
   const canvas = paintPhoto({ scene, seed, ar: 3 / 2, grain: 0.045 }, 1800);
   const blob = await blobOf(canvas, 'image/jpeg', 0.92);
   if (!blob) throw new Error('示例照片生成失败');
-  return new File([blob], `sample-${scene}-${stamp()}.jpg`, {
-    type: 'image/jpeg',
+  const kind = await sniffImageType(blob);
+  return new File([blob], `sample-${scene}-${stamp()}.${kind.ext}`, {
+    type: kind.mime,
     lastModified: Date.now(),
   });
 }

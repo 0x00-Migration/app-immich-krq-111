@@ -286,6 +286,9 @@ export async function importSamples(button) {
     if (video) files.push(video);
     if (!files.length) return;
     await handleFiles(files);
+    // Dopame 运行时的 webview 没有任何视频编码器（MediaRecorder 构造得出来但没有
+    // 可用 mimeType），这时示例只有照片。说清楚，别让人以为视频那条坏了。
+    if (!video) toast(t('sample.photoOnly'));
   } finally {
     if (button) {
       button.disabled = false;

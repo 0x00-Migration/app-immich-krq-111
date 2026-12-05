@@ -154,6 +154,30 @@ export function createApi(context: ApiContext) {
     return `不支持的图片类型：${type || '未声明'}`
   }
 
+  // 缩略图与封面帧是页面用 canvas 画的。桌面 Chrome 给的是 JPEG，acde 的内嵌
+  // webview 只有 PNG 编码器（toBlob 请求 image/jpeg 也返回 PNG），所以这里按
+  // 部件自报的类型定扩展名，不让「.jpg 里装 PNG 字节」这种事发生（内容类型
+  // 也要跟着文件走，见 mimeOf）。
+  const EXT_MIME: Record<string, string> = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+  }
+
+  function mimeOf(path: string, fallback: string): string {
+    return EXT_MIME[extname(path).toLowerCase()] ?? fallback
+  }
+
+  function imageExtension(part: File, fallback = '.jpg'): string {
+    const type = (part.type || '').split(';')[0].trim().toLowerCase()
+    if (type === 'image/png') return '.png'
+    if (type === 'image/webp') return '.webp'
+    if (type === 'image/jpeg') return '.jpg'
+    return fallback
+  }
+
   async function storeFile(part: File, directory: string, name: string, extension: string): Promise<string> {
     const relative = join(directory, `${name}${extension}`)
     const absolute = join(runtime.dataRoot, relative)
@@ -247,13 +271,13 @@ export function createApi(context: ApiContext) {
     const thumbPart = form.get('thumb')
     let thumbPath: string | null = null
     if (thumbPart instanceof File && thumbPart.size > 0) {
-      thumbPath = await storeFile(thumbPart, 'thumbs', id, '.jpg')
+      thumbPath = await storeFile(thumbPart, 'thumbs', id, imageExtension(thumbPart))
     }
 
     const posterPart = form.get('poster')
     let posterPath: string | null = null
     if (posterPart instanceof File && posterPart.size > 0) {
-      posterPath = await storeFile(posterPart, 'posters', id, '.jpg')
+      posterPath = await storeFile(posterPart, 'posters', id, imageExtension(posterPart))
     }
 
     // EXIF comes off the bytes the server received, not from what the page claims.
@@ -362,11 +386,11 @@ export function createApi(context: ApiContext) {
       if (!row) return fail('not_found', '资产不存在', 404)
       if (kind === 'thumbnail') {
         if (!row.thumb_path) return fail('not_found', '没有缩略图', 404)
-        return serveFile(row.thumb_path, request, 'image/jpeg')
+        return serveFile(row.thumb_path, request, mimeOf(row.thumb_path, 'image/jpeg'))
       }
       if (kind === 'poster') {
         if (!row.poster_path) return fail('not_found', '没有封面帧', 404)
-        return serveFile(row.poster_path, request, 'image/jpeg')
+        return serveFile(row.poster_path, request, mimeOf(row.poster_path, 'image/jpeg'))
       }
       if (!row.original_path) return fail('not_found', '没有原始文件', 404)
       return serveFile(row.original_path, request, row.mime_type ?? 'application/octet-stream', row.file_name)
@@ -626,11 +650,11 @@ export function createApi(context: ApiContext) {
 
       if (kind === 'thumbnail') {
         if (!row.thumb_path) return fail('not_found', '该资产没有缩略图', 404)
-        return serveFile(row.thumb_path, request, 'image/jpeg')
+        return serveFile(row.thumb_path, request, mimeOf(row.thumb_path, 'image/jpeg'))
       }
       if (kind === 'poster') {
         if (!row.poster_path) return fail('not_found', '该资产没有封面帧', 404)
-        return serveFile(row.poster_path, request, 'image/jpeg')
+        return serveFile(row.poster_path, request, mimeOf(row.poster_path, 'image/jpeg'))
       }
       if (kind === 'original') {
         if (!row.original_path) return fail('not_found', '演示资产没有原始文件', 404)

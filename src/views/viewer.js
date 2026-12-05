@@ -32,7 +32,15 @@ export function openViewer(list, index, opts = {}) {
     slideshow: null,
   };
 
-  const el = h('div', { class: `viewer${ctx.info ? ' info-open' : ''}` });
+  // 全屏查看器也是一个对话框：总管只读语义树，不给它 role 就只看到一堆按钮，
+  // 不知道「照片已经打开了」。
+  const el = h('div', {
+    class: `viewer${ctx.info ? ' info-open' : ''}`,
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-labelledby': 'viewer-title',
+    tabindex: '-1',
+  });
   el.append(buildHead());
 
   const stage = h('div', { class: 'stage' });
@@ -40,7 +48,10 @@ export function openViewer(list, index, opts = {}) {
   const video = h('video', { class: 'stage-video', controls: true, playsinline: true, preload: 'metadata' });
   const prev = h('button', { class: 'stage-arrow prev', title: t('shortcuts.prev'), onclick: () => step(-1) }, icon('arrow-left'));
   const next = h('button', { class: 'stage-arrow next', title: t('shortcuts.next'), onclick: () => step(1) }, icon('arrow-right'));
-  stage.append(img, video, prev, next);
+  // 运行时没有视频解码器时，这里说明原因，而不是留一个黑播放器让人以为坏了。
+  const note = h('div', { class: 'stage-note', role: 'status' });
+  note.hidden = true;
+  stage.append(img, video, prev, next, note);
   el.append(stage);
 
   const strip = h('div', { class: 'filmstrip' });
@@ -51,11 +62,13 @@ export function openViewer(list, index, opts = {}) {
 
   document.body.append(el);
   viewerEl = el;
-  el._parts = { img, video, stage, strip, panel, prev, next };
+  el._parts = { img, video, stage, strip, panel, prev, next, note };
   setupGestures(img, stage);
   document.body.style.overflow = 'hidden';
   render();
   window.addEventListener('keydown', onKeyDown, true);
+  // 焦点进对话框，键盘的 ←/→/Esc 才有个明确的归属；-1 不参与 Tab 顺序。
+  el.focus({ preventScroll: true });
 }
 
 export function closeViewer() {
@@ -93,12 +106,27 @@ function setZoom(z) {
   stage.classList.toggle('zoomed', ctx.zoom > 1);
 }
 
+let videoSupport = null;
+
+/**
+ * 这个 webview 有没有视频解码器。Dopame 运行时的内嵌 webview 只带音频解码：
+ * canPlayType 对 webm/mp4 全返回空字符串。这里探一次、缓存住，用来决定是播
+ * 视频还是给一句说明。
+ */
+function canPlayVideo() {
+  if (videoSupport === null) {
+    const probe = document.createElement('video');
+    videoSupport = !!(probe.canPlayType('video/webm') || probe.canPlayType('video/mp4'));
+  }
+  return videoSupport;
+}
+
 function buildHead() {
   const head = h('div', { class: 'viewer-head' });
   head.append(
     h('button', { class: 'icon-btn', title: t('shortcuts.close'), onclick: closeViewer }, icon('arrow-left')),
   );
-  const title = h('div', { class: 'v-title' }, h('b', { text: '' }), h('small', { text: '' }));
+  const title = h('div', { class: 'v-title', id: 'viewer-title' }, h('b', { text: '' }), h('small', { text: '' }));
   head.append(title);
   head.append(h('div', { class: 'topbar-spacer' }));
 
@@ -178,7 +206,7 @@ function render() {
   if (!viewerEl || !ctx) return;
   const asset = current();
   if (!asset) { closeViewer(); return; }
-  const { img, video, strip, panel, prev, next } = viewerEl._parts;
+  const { img, video, strip, panel, prev, next, note } = viewerEl._parts;
   const head = viewerEl.querySelector('.viewer-head');
   head._parts.title.replaceChildren(
     h('b', { text: FILENAME(asset) }),
@@ -187,9 +215,12 @@ function render() {
   head._parts.fav.replaceChildren(icon(isFav(asset) ? 'heart-fill' : 'heart'));
   head._parts.fav.classList.toggle('on', isFav(asset));
 
-  const playable = asset.isVideo && asset.fullUrl;
+  const decodable = asset.isVideo && asset.fullUrl && canPlayVideo();
+  const playable = decodable;
   video.style.display = playable ? '' : 'none';
   img.style.display = playable ? 'none' : '';
+  note.hidden = !(asset.isVideo && asset.fullUrl && !decodable);
+  if (!note.hidden) note.textContent = t('viewer.noVideo');
   if (playable) {
     if (video.dataset.src !== asset.fullUrl) {
       video.dataset.src = asset.fullUrl;
