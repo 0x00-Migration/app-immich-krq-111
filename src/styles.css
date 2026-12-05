@@ -370,6 +370,20 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 .stage-note[hidden] { display: none; }
+/* 没有缩略图的视频：中性占位块，明确表示「是视频、但没有画面」 */
+.video-blank {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: linear-gradient(135deg, #1b1d24, #2b2e3a); color: rgba(255, 255, 255, 0.5);
+  z-index: 1;
+}
+.video-blank[hidden] { display: none; }
+.video-blank svg.i { width: 30px; height: 30px; }
+.tile .video-blank svg.i { width: 20px; height: 20px; }
+.public-tile .video-blank { position: relative; height: 100%; }
+.boot-error { max-width: 520px; padding: 0 24px; text-align: center; }
+.boot-error b { font-size: 16px; color: var(--text); font-weight: 600; }
+.boot-error .boot-detail { font-size: 11.5px; word-break: break-all; color: var(--faint); padding: 8px 12px; border-radius: 10px; background: var(--surface-2); }
+.boot-error .boot-mark { animation: none; }
 
 .stage-arrow {
   position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border-radius: 50%;

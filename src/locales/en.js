@@ -1,6 +1,11 @@
 export default {
   'app.name': 'Immich',
   'app.tagline': 'High performance self-hosted photo and video management',
+  'app.upstream': 'Migrated from Immich v3.4.2',
+  'boot.failedTitle': 'The backend did not start',
+  'boot.failedBody': 'The library, uploads and albums all depend on the bundled backend, and it did not answer. Your data is still in this device’s app data directory. You can retry; if it keeps failing, the reason from the backend is below.',
+  'boot.retry': 'Retry',
+  'upload.videoNoPreview': '{n} video(s) were saved, but this runtime has no video decoder: no thumbnail could be generated and they cannot be played here. The original files are intact and can be downloaded.',
 
   'nav.photos': 'Photos',
   'nav.explore': 'Explore',
@@ -52,7 +57,7 @@ export default {
   'photos.memoriesHint': 'Rediscover moments from this day',
   'photos.memoryTitle': '{n} years ago',
   'photos.empty': 'Your library is empty',
-  'photos.emptyHint': 'Upload your first photos and Immich will take care of the rest — deduplication, thumbnails, faces and smart search.',
+  'photos.emptyHint': 'Upload your first photos; thumbnails are generated in the page. Face recognition and smart search are off in this version.',
   'photos.uploadFirst': 'Upload photos',
   'photos.selected': '{n} selected',
 
@@ -229,6 +234,9 @@ export default {
   'admin.backup': 'Last backup',
   'admin.uptime': 'Uptime',
   'admin.database': 'Database',
+  'admin.services': 'External services',
+  'admin.noServices': 'None: no queue, no transcoding; thumbnails are generated in the page',
+  'admin.dataAt': 'Data location',
   'admin.jobQueue': 'Job queue',
   'admin.manageUsers': 'Manage users',
   'admin.addUser': 'Invite user',

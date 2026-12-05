@@ -1,4 +1,5 @@
 import { h, icon, openMenu, toast, openModal, copyText, lazyImg, downloadUrl, assetUrl } from '../lib/dom.js';
+import { durationLabel, localDateLabel, videoPlaceholder } from '../lib/media.js';
 import { t } from '../i18n.js';
 import {
   state, toggleFavorite, isFav, isArchived, isDeleted, archiveAssets, trashAssets, restoreAssets,
@@ -80,7 +81,7 @@ export function albumPicker(ids) {
   }
 
   function showCreateForm() {
-    const input = h('input', { class: 'input', placeholder: t('albums.namePlaceholder') });
+    const input = h('input', { class: 'input', 'aria-label': t('albums.nameLabel'), placeholder: t('albums.namePlaceholder') });
     list.textContent = '';
     list.append(
       h('div', { class: 'field' }, h('label', { text: t('albums.nameLabel') }), input),
@@ -235,9 +236,8 @@ export function timeShiftDialog(ids) {
 
 export function createTile(asset, list, opts = {}) {
   const kindLabel = asset.isVideo ? t('viewer.video') : t('nav.photos');
-  const when = new Date(asset.takenAt);
-  const dateLabel = Number.isNaN(when.getTime()) ? '' : when.toISOString().slice(0, 10);
-  const nameLabel = asset.filename || asset.name || `IMG_${String(asset.id).slice(-6)}`;
+  const dateLabel = localDateLabel(asset.takenAt);
+  const nameLabel = asset.fileName || `IMG_${String(asset.id).slice(-6)}`;
   const tile = h('div', {
     class: `tile${state.selection.has(asset.id) ? ' selected' : ''}`,
     dataset: { id: asset.id },
@@ -252,11 +252,16 @@ export function createTile(asset, list, opts = {}) {
     tile.classList.toggle('selected', on);
     tile.setAttribute('aria-pressed', on ? 'true' : 'false');
   };
-  const img = lazyImg(asset, { width: 460, alt: '' });
+  // 有缩略图就用缩略图。没有缩略图的视频（这个运行时解不出封面帧）用一个
+  // 中性的占位块，不拿按 seed 画出来的风景照冒充视频画面。
+  const videoWithoutThumb = asset.isVideo && !asset.customUrl;
+  const img = videoWithoutThumb ? videoPlaceholder({ label: nameLabel }) : lazyImg(asset, { width: 460, alt: '' });
   tile.append(img);
 
   if (asset.isVideo) {
-    tile.append(h('div', { class: 'tile-video' }, asset.duration || '0:12'));
+    // 只在确实知道时长时显示；不知道就不显示，不写一个假的 0:12。
+    const duration = durationLabel(asset.duration);
+    if (duration) tile.append(h('div', { class: 'tile-video' }, duration));
     tile.append(h('div', { class: 'tile-play' }, icon('play')));
   }
   if (opts.trashView) {

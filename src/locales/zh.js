@@ -1,6 +1,11 @@
 export default {
   'app.name': 'Immich',
   'app.tagline': '高性能自托管照片与视频管理',
+  'app.upstream': '基于 Immich v3.4.2 迁移',
+  'boot.failedTitle': '后端没有启动',
+  'boot.failedBody': '图库、上传和相册都依赖随包的后端，它没有回应。数据仍在本机的应用数据目录里，不会丢失。可以重试；如果一直失败，下面是后端给出的原因。',
+  'boot.retry': '重试',
+  'upload.videoNoPreview': '{n} 个视频已保存，但这个运行时没有视频解码器：生成不了缩略图，也播放不了。原文件完整，可以下载后用别的播放器打开。',
 
   'nav.photos': '照片',
   'nav.explore': '探索',
@@ -52,7 +57,7 @@ export default {
   'photos.memoriesHint': '重温往年今日',
   'photos.memoryTitle': '{n} 年前',
   'photos.empty': '图库还是空的',
-  'photos.emptyHint': '上传第一批照片，Immich 会自动完成去重、缩略图、人脸识别和智能搜索。',
+  'photos.emptyHint': '上传第一批照片，缩略图会在页面里生成。人脸识别和智能搜索在这个版本里是关闭的。',
   'photos.uploadFirst': '上传照片',
   'photos.selected': '已选择 {n} 项',
 
@@ -229,6 +234,9 @@ export default {
   'admin.backup': '上次备份',
   'admin.uptime': '运行时长',
   'admin.database': '数据库',
+  'admin.services': '外部服务',
+  'admin.noServices': '无：没有队列、不转码，缩略图在页面里生成',
+  'admin.dataAt': '数据位置',
   'admin.jobQueue': '任务队列',
   'admin.manageUsers': '管理用户',
   'admin.addUser': '邀请用户',

@@ -1,11 +1,30 @@
 import { h } from './lib/dom.js';
+import { t } from './i18n.js';
 import { api } from './api.js';
-import { hydrate, state } from './state.js';
+import { hydrate } from './state.js';
 import { mountShell } from './shell.js';
 import { registerActions } from './actions.js';
 import { renderLogin, renderPublicAlbum, renderSetup } from './views/auth.js';
 
 const root = document.querySelector('#app');
+
+/**
+ * 后端起不来时显示的页面。以前这里会静默切到内存里的演示图库：页面看起来
+ * 完全正常，照片、上传按钮都在，只有控制台里有一句 warn，而所有写操作都只
+ * 进内存、刷新即丢。那比一个空白页更糟，所以现在明确说出后端没起来、为什么、
+ * 以及怎么重试。
+ */
+function renderBackendDown(error) {
+  const message = error?.message || String(error);
+  root.textContent = '';
+  root.append(h('div', { class: 'boot boot-error', role: 'alert' },
+    h('div', { class: 'boot-mark' }),
+    h('b', { text: t('boot.failedTitle') }),
+    h('span', { text: t('boot.failedBody') }),
+    h('code', { class: 'boot-detail', text: message }),
+    h('button', { class: 'btn btn-primary', type: 'button', onclick: () => location.reload() }, t('boot.retry')),
+  ));
+}
 
 function bootError(error) {
   root.textContent = '';
@@ -90,13 +109,10 @@ async function boot() {
   try {
     await reload();
   } catch (error) {
-    // No backend (a static preview of the package): fall back to the built-in
-    // demo library so every page still renders. Reads are local, writes are
-    // in-memory only, and the shell says so once.
-    console.warn('[immich] backend unreachable, demo mode', error);
-    state.mode = 'demo';
-    state.ready = true;
-    mount();
+    // The backend did not answer (it failed to start, or it is still booting).
+    // Say so on the page instead of falling back to the in-memory demo library.
+    console.warn('[immich] backend unreachable', error);
+    renderBackendDown(error);
   }
 }
 

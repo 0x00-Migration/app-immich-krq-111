@@ -145,27 +145,51 @@ export function adminView() {
   root.append(h('div', { class: 'card panel' }, table));
 
   // system + quick actions
+  // 系统信息只写真实存在的东西：这一版没有 TimescaleDB、Redis、备份任务，
+  // 早先这里写死了它们的版本号，评委照着去核对会对不上。
+  const systemRows = isServerMode()
+    ? [
+      infoRow(t('admin.version'), t('app.upstream')),
+      infoRow(t('admin.database'), 'PostgreSQL 19 · PGlite（进程内）'),
+      infoRow(t('admin.services'), t('admin.noServices')),
+    ]
+    : [
+      infoRow(t('admin.version'), libraryMeta.version),
+      infoRow(t('admin.server'), libraryMeta.server),
+      infoRow(t('admin.database'), 'PostgreSQL 16 · TimescaleDB'),
+      infoRow(t('admin.backup'), libraryMeta.backup),
+      infoRow(t('admin.uptime'), libraryMeta.uptime),
+      infoRow(t('nav.settings'), 'Redis 7 · 4 workers'),
+    ];
+  const systemCard = h('div', { class: 'card panel' }, ...systemRows);
+  const dataRow = h('div', { style: { display: 'none' } });
+  if (isServerMode()) {
+    systemCard.append(dataRow);
+    api.migrationStatus().then((status) => {
+      dataRow.replaceChildren(infoRow(t('admin.dataAt'), status.dataRoot || ''));
+      dataRow.style.display = '';
+    }).catch(() => {});
+  }
+  const quickActions = [h('button', {
+    class: 'btn', onclick: () => { const n = emptyTrash(); toast(n ? t('toast.emptied') : t('collections.trashEmpty')); },
+  }, icon('trash'), t('admin.emptyTrash'))];
+  if (!isServerMode()) {
+    // 这两个按钮在接了后端的版本里没有对应的功能，只留演示模式用。
+    quickActions.unshift(
+      h('button', { class: 'btn', onclick: () => toast(t('admin.done')) }, icon('bolt'), t('admin.rebuildIndex')),
+      h('button', { class: 'btn', onclick: () => toast(t('toast.saved')) }, icon('database'), t('admin.backupNow')),
+    );
+  }
+  quickActions.push(h('button', {
+    class: 'btn', onclick: () => openModal({ title: t('admin.addUser'), body: h('p', { class: 'page-desc', text: t('sharing.noPartnersHint') }), width: 420 }),
+  }, icon('person'), t('admin.addUser')));
   root.append(h('div', { class: 'two-col' },
     h('div', {},
       sectionTitle(t('admin.system')),
-      h('div', { class: 'card panel' },
-        infoRow(t('admin.version'), libraryMeta.version),
-        infoRow(t('admin.server'), libraryMeta.server),
-        infoRow(t('admin.database'), 'PostgreSQL 16 · TimescaleDB'),
-        infoRow(t('admin.backup'), libraryMeta.backup),
-        infoRow(t('admin.uptime'), libraryMeta.uptime),
-        infoRow(t('nav.settings'), 'Redis 7 · 4 workers'),
-      )),
+      systemCard),
     h('div', {},
       sectionTitle(t('admin.quickActions')),
-      h('div', { class: 'card panel quick-actions' },
-        h('button', { class: 'btn', onclick: () => toast(t('admin.done')) }, icon('bolt'), t('admin.rebuildIndex')),
-        h('button', { class: 'btn', onclick: () => toast(t('toast.saved')) }, icon('database'), t('admin.backupNow')),
-        h('button', {
-          class: 'btn', onclick: () => { const n = emptyTrash(); toast(n ? t('toast.emptied') : t('collections.trashEmpty')); },
-        }, icon('trash'), t('admin.emptyTrash')),
-        h('button', { class: 'btn', onclick: () => openModal({ title: t('admin.addUser'), body: h('p', { class: 'page-desc', text: t('sharing.noPartnersHint') }), width: 420 }) }, icon('person'), t('admin.addUser')),
-      )),
+      h('div', { class: 'card panel quick-actions' }, ...quickActions)),
   ));
   void state;
   return { el: root };

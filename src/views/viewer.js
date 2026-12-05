@@ -1,11 +1,12 @@
 import { h, icon, openMenu, toast, lazyImg, assetUrl, faceUrl, copyText, confirmDialog, formatBytes } from '../lib/dom.js';
 import { t, fmtDate, fmtTime } from '../i18n.js';
 import {
-  isFav, isDeleted, isArchived, toggleFavorite, archiveAssets, trashAssets, restoreAssets,
+  state, isFav, isDeleted, isArchived, toggleFavorite, archiveAssets, trashAssets, restoreAssets,
   deleteForever, descriptionOf, setDescription, personName, peopleList,
 } from '../state.js';
 import { cityOf } from '../data.js';
 import { paintMap } from '../lib/art.js';
+import { canPlayVideo, videoPlaceholder } from '../lib/media.js';
 import { albumPicker, shareDialog, downloadAsset } from './grid.js';
 
 let viewerEl = null;
@@ -51,7 +52,10 @@ export function openViewer(list, index, opts = {}) {
   // 运行时没有视频解码器时，这里说明原因，而不是留一个黑播放器让人以为坏了。
   const note = h('div', { class: 'stage-note', role: 'status' });
   note.hidden = true;
-  stage.append(img, video, prev, next, note);
+  // 没有封面帧的视频用中性占位块，不拿按 seed 画的风景照冒充视频画面。
+  const blank = videoPlaceholder({ label: t('viewer.video') });
+  blank.hidden = true;
+  stage.append(img, video, prev, next, note, blank);
   el.append(stage);
 
   const strip = h('div', { class: 'filmstrip' });
@@ -62,7 +66,7 @@ export function openViewer(list, index, opts = {}) {
 
   document.body.append(el);
   viewerEl = el;
-  el._parts = { img, video, stage, strip, panel, prev, next, note };
+  el._parts = { img, video, stage, strip, panel, prev, next, note, blank };
   setupGestures(img, stage);
   document.body.style.overflow = 'hidden';
   render();
@@ -104,21 +108,6 @@ function setZoom(z) {
   const { img, stage } = viewerEl._parts;
   img.style.transform = `scale(${ctx.zoom}) translate(${ctx.ox}px, ${ctx.oy}px)`;
   stage.classList.toggle('zoomed', ctx.zoom > 1);
-}
-
-let videoSupport = null;
-
-/**
- * 这个 webview 有没有视频解码器。Dopame 运行时的内嵌 webview 只带音频解码：
- * canPlayType 对 webm/mp4 全返回空字符串。这里探一次、缓存住，用来决定是播
- * 视频还是给一句说明。
- */
-function canPlayVideo() {
-  if (videoSupport === null) {
-    const probe = document.createElement('video');
-    videoSupport = !!(probe.canPlayType('video/webm') || probe.canPlayType('video/mp4'));
-  }
-  return videoSupport;
 }
 
 function buildHead() {
@@ -206,7 +195,7 @@ function render() {
   if (!viewerEl || !ctx) return;
   const asset = current();
   if (!asset) { closeViewer(); return; }
-  const { img, video, strip, panel, prev, next, note } = viewerEl._parts;
+  const { img, video, strip, panel, prev, next, note, blank } = viewerEl._parts;
   const head = viewerEl.querySelector('.viewer-head');
   head._parts.title.replaceChildren(
     h('b', { text: FILENAME(asset) }),
@@ -217,8 +206,11 @@ function render() {
 
   const decodable = asset.isVideo && asset.fullUrl && canPlayVideo();
   const playable = decodable;
+  // 真实文件的视频但解不了画面：没有封面帧就显示中性占位块，有封面帧就显示封面帧。
+  const videoBlank = asset.isVideo && !playable && !asset.customUrl;
   video.style.display = playable ? '' : 'none';
-  img.style.display = playable ? 'none' : '';
+  img.style.display = playable || videoBlank ? 'none' : '';
+  blank.hidden = !videoBlank;
   note.hidden = !(asset.isVideo && asset.fullUrl && !decodable);
   if (!note.hidden) note.textContent = t('viewer.noVideo');
   if (playable) {
@@ -234,7 +226,7 @@ function render() {
 
   img.classList.remove('pending');
   // Uploads keep a stored preview/original; demo assets are painted from the seed.
-  img.src = asset.fullUrl && !asset.isVideo ? asset.fullUrl : assetUrl(asset, 1500, 0.9);
+  if (!videoBlank) img.src = asset.fullUrl && !asset.isVideo ? asset.fullUrl : assetUrl(asset, 1500, 0.9);
   img.style.transform = 'scale(1)';
   ctx.zoom = 1;
   viewerEl._parts.stage.classList.remove('zoomed');

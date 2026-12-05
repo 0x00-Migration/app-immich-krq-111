@@ -235,9 +235,9 @@ function shareAlbum(album) {
 
 /** 管理员在现场建第二个账号，才能把相册分享给「另一个用户」。 */
 export function openCreateUserDialog(onDone) {
-  const name = h('input', { class: 'input', placeholder: t('auth.namePlaceholder') });
-  const email = h('input', { class: 'input', type: 'email', placeholder: t('auth.emailPlaceholder') });
-  const password = h('input', { class: 'input', type: 'password', placeholder: t('auth.passwordHint') });
+  const name = h('input', { class: 'input', 'aria-label': t('auth.name'), placeholder: t('auth.namePlaceholder') });
+  const email = h('input', { class: 'input', type: 'email', 'aria-label': t('auth.email'), placeholder: t('auth.emailPlaceholder') });
+  const password = h('input', { class: 'input', type: 'password', 'aria-label': t('auth.password'), placeholder: t('auth.passwordHint') });
   const error = h('div', { class: 'auth-error', role: 'alert' });
 
   const modal = openModal({
@@ -278,7 +278,7 @@ function pickAssets(album) {
   body.append(h('div', { class: 'pick-toolbar' }, counter), grid);
   for (const asset of pool) {
     const cell = h('button', {
-      class: 'pick-cell', 'aria-label': asset.filename || asset.id, 'aria-pressed': 'false',
+      class: 'pick-cell', 'aria-label': asset.fileName || `IMG_${String(asset.id).slice(-6)}`, 'aria-pressed': 'false',
     }, lazyImg(asset, { width: 180 }));
     cell.addEventListener('click', () => {
       if (chosen.has(asset.id)) chosen.delete(asset.id);

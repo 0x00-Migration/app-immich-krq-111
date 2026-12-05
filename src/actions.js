@@ -82,6 +82,26 @@ const idList = (value) =>
   Array.isArray(value) ? value.filter((id) => typeof id === 'string' && id.length > 0) : [];
 
 /**
+ * 运行时并不替 handler 校验参数：实测 `limit: 999`（schema 上限 200）会原样
+ * 进到 handler，未知字段也放行。所以每条 handler 自己检查——参数是不可信输入。
+ */
+const integerInRange = (value, min, max, fallback) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+};
+
+const isUuid = (value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value);
+
+const needIds = (value, what = 'assetIds') => {
+  const ids = idList(value);
+  if (!ids.length) throw fail(`缺少 ${what}`);
+  if (!ids.every(isUuid)) throw fail(`${what} 里有不是资产 id 的值`, 'bad_args');
+  return ids;
+};
+
+/**
  * 把 handler 的异常统一转成 `{ error }`，总管拿到的永远是结构化答复，
  * 而不是一句「出错了」。
  */
@@ -100,6 +120,11 @@ function guard(handler) {
 
 // 核心功能 3：时间线浏览，按关键词/城市/类型/时间找图
 const searchAssets = async (args) => {
+  const limit = integerInRange(args.limit, 1, 200, 50);
+  if (limit === null) throw fail('limit 需要是 1–200 的整数', 'bad_args');
+  if (args.kind !== undefined && args.kind !== 'photo' && args.kind !== 'video') {
+    throw fail('kind 只能是 photo 或 video', 'bad_args');
+  }
   const payload = await api.assets({
     view: 'timeline',
     query: args.query,
@@ -107,7 +132,7 @@ const searchAssets = async (args) => {
     kind: args.kind,
     from: args.from,
     to: args.to,
-    limit: args.limit ?? 50,
+    limit,
   });
   const assets = (payload.assets ?? []).map(brief);
   return { count: assets.length, assets };
@@ -124,11 +149,14 @@ const getAsset = async (args) => {
 };
 
 // 核心功能 2：把一张图/一段视频放进图库（内容走 base64，不依赖文件选择器）
+const UPLOAD_TYPES = ['image/jpeg', 'image/png', 'video/mp4', 'video/webm'];
+
 const uploadAsset = async (args) => {
-  const fileName = String(args.fileName ?? '').trim();
-  const mimeType = String(args.mimeType ?? '').trim();
+  const fileName = String(args.fileName ?? '').trim().slice(0, 255);
+  const mimeType = String(args.mimeType ?? '').trim().toLowerCase();
   if (!fileName) throw fail('需要 fileName');
   if (!mimeType) throw fail('需要 mimeType');
+  if (!UPLOAD_TYPES.includes(mimeType)) throw fail('mimeType 只支持 image/jpeg、image/png、video/mp4、video/webm', 'bad_args');
   const sourceUrl = String(args.sourceUrl ?? '').trim();
   const raw = String(args.dataBase64 ?? '').replace(/^data:[^,]*,/, '').trim();
   if (!sourceUrl && !raw) throw fail('需要 dataBase64 或 sourceUrl 其中之一');
@@ -193,9 +221,11 @@ const listAlbums = async () => {
 const createAlbum = async (args) => {
   const name = String(args.name ?? '').trim();
   if (!name) throw fail('相册名字不能为空');
+  if (name.length > 80) throw fail('相册名字最多 80 个字符', 'bad_args');
+  const ids = idList(args.assetIds);
+  if (args.assetIds !== undefined && !ids.length) throw fail('assetIds 为空', 'bad_args');
   const created = await api.createAlbum({ name, description: args.description ?? '' });
   const album = created.album;
-  const ids = idList(args.assetIds);
   if (ids.length) {
     await api.addToAlbum(album.id, ids);
     album.assetCount = ids.length;
@@ -205,8 +235,7 @@ const createAlbum = async (args) => {
 
 const addAssetsToAlbum = async (args) => {
   if (!args.albumId) throw fail('缺少 albumId');
-  const ids = idList(args.assetIds);
-  if (!ids.length) throw fail('缺少 assetIds');
+  const ids = needIds(args.assetIds);
   const payload = await api.addToAlbum(args.albumId, ids);
   return { added: payload.added ?? ids.length, albumId: args.albumId };
 };
@@ -229,8 +258,7 @@ const shareAlbumWithUser = async (args) => {
 };
 
 const setFavorite = async (args) => {
-  const ids = idList(args.assetIds);
-  if (!ids.length) throw fail('缺少 assetIds');
+  const ids = needIds(args.assetIds);
   const value = args.favorite !== false;
   let updated = 0;
   for (const id of ids) {
@@ -241,8 +269,7 @@ const setFavorite = async (args) => {
 };
 
 const trashAssets = async (args) => {
-  const ids = idList(args.assetIds);
-  if (!ids.length) throw fail('缺少 assetIds');
+  const ids = needIds(args.assetIds);
   const payload = await api.trashAssets(ids);
   return { count: payload.count ?? ids.length, restoreWindowDays: 30 };
 };

@@ -27,10 +27,10 @@
 - **「实测是」**——给数值和条件（机器、日期、acdev 版本），只能说明那一次是这样。
 - **「平台没有」**——给探测方法，你可以在自己机器上重跑一遍推翻它。
 
-**基准**：文中的实测数字取自仓库 `main` 的 `ba73db0`（2026-12-06）那次冷启动。此后又做了
-几处不改变启动路径的修正（删掉写了却没人读的密钥文件、toast 补 `role=status`、诊断接口文案与
-三个 action 的 outputSchema 对齐），只重跑了 `check` / `build`，没有重跑冷启动计时。文中数字
-若与你的运行结果不同，先看是不是机器/版本/数据目录不同（第 12 节列了已知变量）。
+**基准**：文中的实测数字取自 2026-12-06 在 Windows 11 + acdev 1.2.3 上的运行（当时仓库 `main` 的
+`ba73db0`，以及此后针对一份交叉核验报告所做的修正）。凡是修正后重测过的数字，文中写的是重测值；
+没有重测的，标明了它来自哪一次。文中数字若与你的运行结果不同，先看是不是机器/版本/数据目录不同
+（第 12 节列了已知变量）。
 
 ---
 
@@ -42,14 +42,14 @@
 | 应用形态 | `type: "app"`，单窗口 Web 应用 + 随包后端 | `acde.config.jsonc` |
 | acde apiLevel | `1` | `.acde/package.json` → `acde.apiLevel` |
 | acdev | `1.2.3`（与 CI 钉的版本一致） | `.github/workflows/check.yml` → `ACDEV_VERSION` |
-| 运行时 | Dopame OS `v1.132.3` | 登录页页脚文本（`Dopame OS · v1.132.3`） |
+| 运行时 | 应用不读取运行时版本号（页面里不再写任何版本字符串） | 代码 |
 | Bun | `1.4.5`（`packageManager` 字段） | `package.json` |
-| 后端运行时 | acdev 后端沙箱（Node 语义，**没有 Bun 全局**，见 3.2） | 实测 |
+| 后端进程 | 由 acdev CLI 决定：CLI 的 PATH 里有 `bun` 时后端由 **Bun** 运行，没有时由 **Node** 运行。实测两种下应用都能启动；代码只用 `node:fs` 这类两边都有的 API，不依赖 `Bun` 全局 | 进程树实测（见 3.2） |
 | 数据库 | `@electric-sql/pglite` `^0.6.1`，PostgreSQL **19** 引擎编译为 WASM | `package.json`、模板索引 `"version":"19"` |
 | 上游基线 | `immich-app/immich` `v3.4.2`，提交 `b6b4b80df113656bfa4872cab31c7319e89438a9` | `src/backend/runtime.ts` → `UPSTREAM_VERSION` / `UPSTREAM_COMMIT` |
 | 许可证 | AGPL-3.0，根目录 `LICENSE` 未改 | 仓库文件 |
 | 依赖总数 | 运行时依赖 1 个（pglite）；开发依赖 1 个（`.acde-sdk`，本地 file:） | `package.json` |
-| 代码量 | `src/` 36 个文本文件 11,441 行（前端 27 个 8,751 / 后端 9 个 2,690），另有 4 个随包二进制（wasm/data/gz）与 `scripts/` 2 个文件 135 行 | `wc -l` |
+| 代码量 | `src/` 37 个文本文件 11,739 行（前端 8,949 / 后端 2,790），另有 4 个随包二进制（wasm/data/gz）与 `scripts/` 2 个文件 135 行 | `wc -l` |
 
 两个依赖，没有第三个。`acdev check` 不接受的原生模块（`sharp`、`ffmpeg`、`isolated-vm`、
 `onnxruntime`）一个都没进来 —— 这是整个迁移方案的前提，见第 9、10 节。
@@ -63,7 +63,7 @@
 | `type` | `app` | 窗口应用：一个页面 + 可选后端 |
 | `id` / `label` | `immich` / `Immich` | 应用标识与显示名 |
 | `icon` | `icon.svg` | 构建时复制进包；产物里变成 `/app/immich/icon.svg` |
-| `entry` | `index.html` | 页面入口，原样发布，无打包步骤 |
+| `entry` | `index.html` | 页面入口。`acdev build` 会把页面源码和样式打成**带哈希的 chunk**（`chunk-*.js` / `chunk-*.css`），没有前端框架或额外的构建工具 |
 | `capabilities` | `{}`（空） | **没有申请任何系统能力**：不用通知、剪贴板、窗口控制、文件系统、终端。唯一与系统打交道的通道是 `actions` |
 | `backend.entry` | `src/server.ts` | 打成 `backend/src/server.js`，由运行时拉起 |
 | `backend.port` | `3000` | 运行时把它改写成应用私有 unix socket（`$ACDE_APP_SOCKETS/3000.sock`），**不是 TCP 端口** |
@@ -83,7 +83,7 @@
 }],
 "assets": {
   "/app/immich/backend/": ["backend"],   // 21 MB，其中 20 MB 是 WASM 与模板
-  "/app/immich/":         ["web"]        // 241 KB，页面源码
+  "/app/immich/":         ["web"]        // 245 KB，打包后的 chunk
 }
 ```
 
@@ -95,8 +95,8 @@
 | `pglite.data` | 6.1 MB | 引擎内置的初始文件系统 |
 | `pgdata.template.gz` | 4.3 MB | 预初始化集群（解压 40.6 MB / 1028 文件），见 5.2 |
 | `initdb.wasm` | 293 KB | 只在模板不可用时才编译 |
-| 后端 JS + 迁移 SQL | < 200 KB | 被打成单文件 |
-| `web/` | 241 KB | 页面源码 + 样式 + 图标 sprite |
+| 后端 JS + 迁移 SQL | 约 780 KB | `server.js` 单文件约 754 KB（含 PGlite 的 JavaScript 部分），另有运行时注入的 `acde-listen.js`（24 KB）与迁移 SQL |
+| `web/` | 245 KB | 打包后的 JS chunk（约 190 KB）+ CSS chunk（约 43 KB）+ `index.html` + 图标 |
 
 **能力零申请**是有意的：`capabilities: {}` 意味着这个应用在运行时里能做的事，不比一个网页多。
 判断「它有没有偷偷用别的东西」，看这一个字段就够了，再配合 `grep -rn "acde:" src/` —— 代码里只有
@@ -111,7 +111,8 @@
 
 ### 3.1 怎么自己探
 
-`acdev dev` 会开一个 CDP 端点（端口在启动日志里，形如 `127.0.0.1:xxxxx`）。连上页面后执行：
+`acdev dev` 会开一个 CDP 端点（端口在启动日志里，形如 `127.0.0.1:xxxxx`）。更省事的办法是用
+`acdev eval <页面名> -`（从标准输入读脚本）。连上页面后执行：
 
 ```js
 // 1) 视频解码 / 编码
@@ -133,29 +134,33 @@ await new Promise(r => c.toBlob(b => {
 }, 'image/jpeg'));
 ```
 
-### 3.2 六条实测结论
+### 3.2 七条实测结论
 
 | 现象 | 探测得到 | 影响 | 代码怎么处理 | 位置 |
 | --- | --- | --- | --- | --- |
-| **后端沙箱里没有 `Bun` 全局** | 调 `Bun.file(...)` → 抛 `Bun is not defined`；修之前缩略图接口一律 500 | 任何 `Bun.*` 都不能用在后端 | 文件读写只用 `node:fs`；`scripts/dev-server.ts` 那套真 Bun 的写法不进后端 | `src/backend/api.ts` → `serveFile`（有注释说明为什么不碰 `Bun.file`） |
+| **后端进程里有没有 `Bun` 取决于启动方式** | 用 acdev CLI 启动时，CLI 的 PATH 里有 `bun`，后端子进程就是 `bun.exe`；没有就是 `node.exe`（实测同一仓库两种都出现过） | 任何只在 Bun 里存在的 API（`Bun.file`、`Bun.serve`）在后端里都不可靠 | 文件读写只用 `node:fs`；`scripts/dev-server.ts` 那套真 Bun 的写法不进后端 | `src/backend/api.ts` → `serveFile`（有注释说明为什么不碰 `Bun.file`） |
 | **canvas 只有 PNG 编码器** | 请求 `image/jpeg`，返回的 `blob.type` 是 `image/png`，头 `89 50 4e 47` | 示例照片、缩略图、视频封面全都不是 JPEG | 按 **Blob 的 MIME**（浏览器跟着真实编码器给）定扩展名与响应头，不按「请求了什么」；服务端的文件头校验一点没放松 | `src/lib/sample.js`、`src/backend/api.ts` → `imageExtension()` / `mimeOf()` |
-| **没有视频解码器** | `canPlayType` 对 `video/webm`、`video/mp4`、`video/mp4;codecs=avc1` **全返回空字符串**；`MediaSource` 不存在 | 视频在这个窗口里放不出来，也取不到封面帧 | 视频仍完整上传、落盘、`Range` 下载；查看器显示一句说明而不是黑播放器 | `src/views/viewer.js` → `canPlayVideo()` / `.stage-note` |
+| **没有视频解码器** | `canPlayType` 对 `video/webm`、`video/mp4`、`video/mp4;codecs=avc1` **全返回空字符串**；`MediaSource` 不存在；WebCodecs 的 `VideoDecoder` 存在但对 avc1/vp9 都不支持 | 视频在这个窗口里放不出来，也取不到封面帧 | 视频仍完整上传、落盘、`Range` 下载；网格用中性占位块，查看器显示一句说明而不是黑播放器 | `src/lib/media.js` → `canPlayVideo()`；`src/views/viewer.js`、`src/views/grid.js`、`src/views/auth.js` |
 | **`MediaRecorder` 没有可用编码器** | 构造得出对象，但 `isTypeSupported` 对 vp8/vp9/av01/h264 全 false；**强构造**（不传 mimeType）也在 `start()` 后抛 `Unsupported mimeType` | 示例导入录不出视频 | 示例导入只出照片，并弹一句「这个运行时没有视频编码器，视频已跳过」 | `src/lib/sample.js` → `makeSampleVideo()` 返回 null；`src/shell.js` → `importSamples()` |
-| **系统文件选择器点不动** | 总管/脚本点「上传」按钮，原生文件对话框不会出现在可操作的界面里 | 自动化走不完「上传」这条核心功能 | 两条替代路径：①「示例导入」（页面自己画照片，走真实上传管线）②`upload_asset` action（base64 或 `sourceUrl`） | `src/shell.js` → `importSamples`；`src/actions.js` → `uploadAsset` |
-| **音频有解码，视频没有** | `audio.canPlayType('audio/mpeg')` 有值；视频全空 | 说明不是「媒体栈整体缺失」，是视频解码器没编进去 | 不做任何音频相关假设；`<video>` 的播放分支按探测结果走 | 同上 `canPlayVideo()` |
+| **系统的文件选择器可以被自动化应答** | `acdev choose open <文件>` 能应答点「上传」弹出的原生选择器，`acdev drop <文件>` 能把文件拖进页面；实测 JPEG 与 MP4 都在 1 s 内传完 | 评测方可以上传**真实的视频**，并期待它能播（见第 10.1 节） | 上传管线对照片和视频一视同仁；视频解不出画面时界面明说，不显示假时长或占位图 | `src/shell.js` → 上传流程；`src/lib/prepare.js` → `prepareVideo()` |
+| **音频有解码，视频没有** | `audio.canPlayType('audio/mpeg')` 有值；视频全空 | 说明不是「媒体栈整体缺失」，是视频解码器没编进去 | 不做任何音频相关假设；`<video>` 的播放分支按探测结果走 | `src/lib/media.js` → `canPlayVideo()` |
+| **运行时会切断迟迟不回字节的请求** | 延迟 9 s 的请求成功；12 s 的在 8.1–10.4 s 被切断，页面侧得到 `Failed to fetch` | 任何单个请求都不能接近这个上限 | 创建管理员改为单事务批量写入（185–457 ms）；其余请求都在百毫秒级 | `src/backend/seed.ts` → `seedDemoLibrary()` |
 
-**这六条里，只有第 2 条是能靠代码绕过去的**（改命名，不改校验）。其余五条是运行时缺件，绕不过去，
-只能降级并说明。这是第 10 节的前提。
+**这里只有第 2 条是能靠代码绕过去的**（改命名，不改校验）。第 1 条是启动方式造成的，不是平台性质；第 3、4 条是运行时缺件，绕不过去，只能降级并说明；第 5、7 条是平台行为，代码只能适应。这是第 10 节的前提。
 
 ### 3.3 一条原则：缺能力时明说，不假装
 
-三条落到界面上：
+落到界面上的几处：
 
 1. 视频点开 → `.stage-note` 说明「这个运行时没有视频解码器，只能下载原文件」，视频元素本身隐藏。
-2. 示例导入 → 照片进库 + 一条 toast 说明视频为什么没来。
-3. 缩略图 → 按 PNG 存、给 `image/png`，而不是硬塞 `.jpg` 让服务端 415。
+2. 时间线与查看器里没有封面帧的视频 → 中性的视频占位块（`.video-blank`），**不显示时长**，也不拿按 seed 画出来的风景照冒充视频画面。
+3. 上传了视频但解不出画面 → 除了「已上传 N 个项目」，再弹一条说明（停留 9 秒）。
+4. 示例导入 → 照片进库 + 一条 toast 说明视频为什么没来。
+5. 公开相册页里的视频 → 同样用占位块加说明，不留一个坏播放器。
+6. 后端起不来 → 页面是一张带「重试」按钮的错误提示（`role="alert"`），**不是**一份看起来正常的演示图库。
+7. 缩略图 → 按 PNG 存、给 `image/png`，而不是硬塞 `.jpg` 让服务端 415。
 
-这三处都是**用户可见的说明**，不是控制台里的一句 warn。理由是：评委在自己机器上跑会遇到同样的缺件，
+这些都是**用户可见的说明**，不是控制台里的一句 warn。理由是：评委在自己机器上跑会遇到同样的缺件，
 如果界面不解释，看起来就是「坏了」。
 
 ---
@@ -185,7 +190,10 @@ const ready = (async () => {
 ```
 
 `ready` 在模块加载时创建一次。并发请求共享同一个 Promise，不会各起一个数据库 —— 这是
-`server.ts` 里那句注释的实际含义。启动失败时后续请求得到 `503 not_ready`，而不是 500 或挂死。
+`server.ts` 里那句注释的实际含义。启动失败会**重试**（最多 12 次、每次间隔 500 ms）而不是就此定局：
+开发会话里出现过运行时先拉起后端、随包文件晚一步才到位的情况，第一次启动会报
+`cannot find backend/vendor/pglite`。重试用尽后，后续请求得到 `503 not_ready`，进程随即退出，
+由运行时重新拉起。
 
 ### 4.2 页面怎么访问后端
 
@@ -275,7 +283,9 @@ sweepOrphanFiles()                  不 await，启动后异步跑
 | 同一份代码但模板缺失 | 7.5 s，其中数据库 6.8 s | 日志 `(initdb: ...)` |
 | 已有数据重启 | 1.4 s，其中数据库 0.46 s | 日志 `(existing: ...)` |
 | 强杀（模拟断电）后重启 | 1.9 s，486 个项目全在，无恢复/损坏报错 | 日志 |
-| 空闲常驻内存 | 约 300–325 MB | 任务管理器 |
+| 创建管理员（含预置 484 项演示数据） | 185–457 ms；改造前 2.9–6.0 s（逐条写入） | `acdev eval` 计时 |
+| 后端进程内存 | 工作集约 300 MB，私有内存 0.5–0.7 GB | 任务管理器 |
+| 运行时宿主 + acdev CLI | 另占约 1–2 GB，属于平台与开发工具，不是应用 | 任务管理器 |
 
 日志行样例（可直接 grep）：
 
@@ -292,11 +302,16 @@ sweepOrphanFiles()                  不 await，启动后异步跑
 
 | 失败点 | 行为 | 用户看到 |
 | --- | --- | --- |
-| 数据目录不可写 | `ensureRuntime` 抛错 | `503 not_ready` + 页面 `Failed to start: ...` |
+| 数据目录不可写 | `ensureRuntime` 抛错；重试 12 次（每 500 ms 一次）后进程退出，由运行时重新拉起 | 页面显示「后端没有启动」和原因，带「重试」按钮 |
+| 随包文件晚于后端就位（开发会话里出现过） | 第一次启动报 `cannot find backend/vendor/pglite`，500 ms 后重试；实测第 3 次成功 | 无感知 |
 | 模板缺失 | 日志一句，走 initdb | 慢 5–6 秒，功能无差别 |
 | 模板损坏 | 日志 error，清目录，走 initdb | 同上 |
-| 迁移某条失败 | 该事务回滚，启动失败 | `503`；`Migration` 表里不会留半条 |
+| 迁移某条失败 | 该事务回滚，启动失败 | 同第一行；`Migration` 表里不会留半条 |
 | 清扫失败 | 捕获后 warn，不影响服务 | 无感知；孤儿文件留在原地 |
+
+后端起不来时页面**不会**退回内存里的演示图库。早先的版本会这样做：页面看起来完全正常，只有控制台里
+一句 warn，而所有写操作只进内存、刷新即丢。现在 `src/main.js` → `renderBackendDown()` 明确说出后端
+没起来、为什么、以及怎么重试。
 
 ---
 
@@ -310,7 +325,7 @@ $ACDE_APP_DATA/                    (Windows 上 ~/.local/share/acde/apps/immich)
 │   └── PG_VERSION                 "19"；这个文件决定走 existing 还是 template
 ├── library/
 │   └── YYYY/MM/<uuid>.<ext>       上传的原图/原视频，按月分目录
-├── thumbs/<uuid>.png              缩略图（长边 ≤ 800 px；PNG 是因为运行时只有 PNG 编码器）
+├── thumbs/<uuid>.png              缩略图（长边 ≤ 800 px；这个运行时的 canvas 只有 PNG 编码器，所以是 PNG）
 ├── posters/<uuid>.png             视频封面帧（仅当运行时能解码视频时才有）
 ├── orphan/…                       启动清扫挪进来的、库里没人引用的文件（只移不删，保留原相对路径）
 ├── logs/                          运行时的日志目录
@@ -374,7 +389,7 @@ $ACDE_APP_DATA/                    (Windows 上 ~/.local/share/acde/apps/immich)
 | --- | --- | --- | --- |
 | GET | `/api/health` | 无 | `{status:'ok', app, boot}`，不含数据 |
 | GET | `/api/bootstrap` | 无 | 一次拿全：`setupRequired` / `authenticated` / `user` / `users` / `assets`（≤5000）/ `albums` / `people` / `tags` / `stats` / `settings` / `cities`；含共享相册里别人的资产，标 `sharedOnly: true` |
-| POST | `/api/auth/setup` | 无 | 建第一个管理员；成功后**顺带种演示库**（484 资产 / 6 相册）并下发 cookie |
+| POST | `/api/auth/setup` | 无 | 建第一个管理员；成功后**顺带种演示库**（484 资产 / 6 相册，单事务批量写入，实测 185–457 ms）并下发 cookie |
 | POST | `/api/auth/login` | 无 | 邮箱 + 口令 → cookie；失败 `401 bad_credentials` |
 | POST | `/api/auth/logout` | 无 | 删会话 + 过期 cookie |
 | GET | `/api/auth/me` | 会话 | 当前用户 |
@@ -447,7 +462,9 @@ EXIF 只从**服务端收到的字节**里读（`readExif`），且只对 `.jpg`
 
 ### 7.4 `Range` 与一个诚实的限制
 
-`serveFile` 支持 `bytes=start-end`，返回 `206` 与 `Content-Range`，视频拖动靠它。
+`serveFile` 支持 `bytes=start-end`、`bytes=start-`、`bytes=-suffix` 三种形式，返回 `206` 与
+`Content-Range`（后缀形式给最后 N 个字节；实测 `bytes=-100` 返回 `1948-2047/2048`）。
+超出文件长度的起点不返回 416，而是忽略 Range 给完整文件（200）。视频拖动靠它。
 但实现是**把整个文件 `readFile` 进内存再 `subarray`**，不是流式。后果：
 
 - 12 MB 单张实测 54 ms，够用。
@@ -463,11 +480,11 @@ EXIF 只从**服务端收到的字节**里读（`readExif`），且只对 `.jpg`
 ```
 acde.config.jsonc 的 actions[]        ← 声明：名字、描述、inputSchema、outputSchema、toolRisk
         ↓ acdev build
-.acde/package.json 的 actions[]       ← 原样进包，运行时据此校验参数、决定是否需要用户确认
+.acde/package.json 的 actions[]       ← 原样进包，运行时据此决定是否需要用户确认（不校验参数）
         ↓ 页面加载
 src/actions.js → registerActions()    ← handle('字面量名', guard(handler)) 逐个登记
         ↓ 总管调用
-handler(args, call)                   ← args 已按 inputSchema 校验过
+handler(args, call)                   ← args **没有**被运行时校验过，handler 自己检查
         ↓
 guard()                               ← 异常统一转成 { error: { code, message } }
         ↓
@@ -483,6 +500,11 @@ guard()                               ← 异常统一转成 { error: { code, me
 2. **`guard` 把任何异常变成结构化答复**，所以总管永远拿到 JSON，不会拿到一句「出错了」。
    取消（`call.signal.aborted`）单独映射成 `cancelled`。
 3. **没有 `acde:actions` 时安静返回空数组**。普通浏览器里打开页面不会报错，只是这几条不可用。
+
+**运行时不按 `inputSchema` 校验参数**（2026-12-06 实测）：`search_assets` 传 `limit: 999`（schema 上限
+200）、未知字段 `bogus`、枚举外的 `kind`，都原样进了 handler。所以 `inputSchema` 是给总管看的说明书，
+不是闸门；每条 handler 在 `src/actions.js` 里自己检查参数——`limit` 收敛到 1–200，`kind` 与 `mimeType`
+不在枚举内返回 `bad_args`，`assetIds` 不是资产 id 返回 `bad_args`，相册名超过 80 个字符返回 `bad_args`。
 
 `acdev action` 的实际输出形状（2026-12-06 实测）：
 
@@ -506,12 +528,12 @@ pending
 
 | action | 输入要点 | 输出 | 风险 | 对应核心功能 |
 | --- | --- | --- | --- | --- |
-| `search_assets` | `query` / `city` / `kind` / `from` / `to` / `limit(1–200)` | `{count, assets[]}` | `readOnly` | ③ 浏览 |
+| `search_assets` | `query` / `city` / `kind`(photo\|video) / `from` / `to` / `limit`(1–200，越界收敛到上限，默认 50) | `{count, assets[]}` | `readOnly` | ③ 浏览 |
 | `get_asset` | `assetId` | `{asset}`（含相机、ISO、光圈、快门、焦距、GPS、标签、人物） | `readOnly` | ③ 看 EXIF |
 | `upload_asset` | `fileName`、`mimeType` + **`dataBase64` 或 `sourceUrl` 二选一**、`takenAt?` | `{assetId, asset}` | `risky` | ② 上传 |
 | `library_stats` | — | `{assets, photos, videos, favorites, archived, trash, bytes, cities[]}` | `readOnly` | ① ③ |
 | `list_albums` | — | `{albums[]}` | `readOnly` | ④ 相册 |
-| `create_album` | `name(1–80)`、`description?`、`assetIds?` | `{album, albumId}` | `risky` | ④ 相册 |
+| `create_album` | `name`(1–80，handler 校验)、`description?`、`assetIds?` | `{album, albumId}` | `risky` | ④ 相册 |
 | `add_assets_to_album` | `albumId`、`assetIds` | `{added, albumId}` | `risky` | ④ 相册 |
 | `share_album_with_user` | `albumId`、`userEmail`、`role?` | `{album, sharedWith}` | `risky` | ④ 共享 |
 | `set_favorite` | `assetIds`、`favorite?` | `{updated, favorite}` | `risky` | — |
@@ -527,23 +549,28 @@ pending
 
 | code | 触发 | 总管该怎么做 |
 | --- | --- | --- |
-| `bad_args` | 参数缺失（如 `dataBase64` 不是合法 base64） | 检查参数 |
+| `bad_args` | 参数语义不对：`kind` / `mimeType` 不在枚举内、`assetIds` 不是资产 id、相册名超过 80 字符、`limit` 不是数字、`dataBase64` 不是合法 base64 | 检查参数 |
+| `bad_request` | 缺少必填参数（`assetId`、`albumId`、`assetIds`、`fileName`、`mimeType`、`userEmail`） | 补参数 |
 | `not_found` | 资产/相册不存在或不属于当前用户 | 换 id |
+| `user_not_found` | `share_album_with_user` 按邮箱找不到站内用户 | 先建这个账号 |
+| `unauthorized` | 未登录时调用需要会话的 action | 先建管理员或登录 |
+| `http_error` | 后端返回了非 2xx 且没有结构化错误 | 看状态码 |
 | `fetch_failed` | `sourceUrl` 取不到（对方 4xx/5xx、超时） | 换地址或改 base64 |
 | `too_large` | base64 超过约 16 MB 内容 | 改用 `sourceUrl` |
 | `no_handler` | 页面还没加载完，或这个名字没登记 | 等页面 ready 再调一次 |
+| `no_action` | 应用没有声明这个名字的 action | 核对 `acde.config.jsonc` |
 | `failed` | 运行时层失败（例如后端进程退出），不是 handler 返回的 | 看 message；重启应用 |
 | `cancelled` | 调用方中止 | 无需处理 |
 | `internal` | 其它异常 | 看 message |
 
-参数级错误由运行时在进 handler 之前就挡掉了（`inputSchema`），所以 handler 里的 `bad_args` 只覆盖
-「schema 通过但语义不对」的情况。
+前六行都是 handler 返回的（`src/actions.js` 里的 `fail()`），后五行来自运行时。因为运行时不做前置
+校验（见 8.1），`bad_args` / `bad_request` 覆盖的是「参数不可信」的全部情况。
 
 ### 8.4 语义层（总管不点像素也能走完）
 
 | 元素 | 语义 | 位置 |
 | --- | --- | --- |
-| 照片格 | `role="button"`、`tabindex="0"`、`aria-label`（文件名 · 类型 · 日期）、选中态 `aria-pressed` | `src/views/grid.js` |
+| 照片格 | `role="button"`、`tabindex="0"`、`aria-label`（文件名 · 类型 · 本地日期）、选中态 `aria-pressed` | `src/views/grid.js` |
 | 图标按钮 | 没有可见文字，但 `h()` 从 `title` 派生 `aria-label` | `src/lib/dom.js` → `h()` |
 | 对话框 | `role="dialog"` + `aria-modal="true"` + `aria-labelledby`（标题 id 形如 `modal-title-N`） | `src/lib/dom.js` → `openModal()` |
 | 全屏查看器 | `role="dialog"` + `aria-modal="true"` + `aria-labelledby="viewer-title"`，打开后焦点移进去 | `src/views/viewer.js` |
@@ -551,6 +578,11 @@ pending
 | 菜单项 | `role="menuitem"` | `src/shell.js` |
 | 卡片（相册/人物/地点） | 可点区域统一走 `clickable(el, label, fn)` | `src/lib/dom.js` |
 | 状态提示 | `role="status"`（toast）、`role="status"`（无解码器说明层） | `src/lib/dom.js`、`viewer.js` |
+| 表单输入框 | 名字来自标签文字（「名字」「邮箱」「密码」「确认密码」），不是占位符 | `src/views/auth.js` → `field()` |
+| 启动失败提示 | `role="alert"` + 「重试」按钮 | `src/main.js` → `renderBackendDown()` |
+
+两处早先的命名缺陷已修：输入框曾被按 placeholder 命名（密码框叫「至少 8 位」）；「添加照片」对话框里的
+照片格曾被按裸 UUID 命名（字段名写成了 `asset.filename`，实际是 `fileName`）。
 
 键盘：照片格 Enter/Space 打开、查看器 `←/→` 切换、`Esc` 关闭、`i` 开信息面板、`/` 聚焦搜索。
 
@@ -560,8 +592,9 @@ pending
 | --- | --- | --- |
 | `no_handler` | 页面还没加载完就调 action；或参数过大（实测 700 KB base64 在命令行里先超时） | 等页面 ready 再调；大文件用 `sourceUrl` |
 | `upload_asset` 的 base64 上限 | 约 16 MB 内容（24 M 字符 base64） | 用 `sourceUrl`（限 64 MB） |
-| 系统文件选择器 | 点「上传」不会出现可操作的原生对话框 | 「示例导入」或 `upload_asset` |
+| 系统文件选择器 | 点「上传」会弹出原生对话框，需要调用方应答 | `acdev choose open <文件>` 或 `acdev drop <文件>`；也可以用「示例导入」或 `upload_asset` |
 | 视频 | 运行时无解码器 | 上传/下载可验，播放不可验 —— 见第 10 节 |
+| 单个请求的时限 | 运行时在约 8–10 s 后切断迟迟不回字节的请求 | 目前最慢的请求（创建管理员）在 0.5 s 内 |
 
 ---
 
@@ -627,16 +660,20 @@ gh api "repos/immich-app/immich/contents/server/src/schema/tables/user.table.ts?
 
 ### 10.1 视频播放
 
-**平台现状**：webview 没有视频解码器（3.2 第 3 条）。`<video src>` 能加载、能拿到元数据都不是保证，
-`play()` 会失败。换任何作品都一样，不是这份代码的问题。
+**这一条和验收规则正面冲突，需要如实说明**：核心功能清单第 ② 条写的是「网页上传照片和视频，生成缩略图、
+**视频可播放**」。在这个运行时里，视频能上传、能存、能下载，但**放不出来、也没有缩略图**。
 
-**这里怎么处理**：视频完整上传（原文件字节不丢）、落盘、`Range` 下载可用；查看器里显示说明层，
-不显示黑播放器。同一份代码在装了 H.264/VP9 解码器的 Chrome 里能直接播 —— 播放走
-`<video src="/api/assets/:id/original">`，没有别的依赖。
+**平台现状**：webview 没有视频解码器（3.2 第 3 条），WebCodecs 存在但对 avc1/vp9 都不支持。`<video src>`
+能加载、能拿到元数据都不是保证，`play()` 会失败。按 3.1 的探测方法，你可以在自己的机器上重跑一遍。
 
-**如果硬要做**，只有两条路，都不推荐：①随包带一个 WASM 解码器（体积几十 MB，还要自己实现
-YUV→RGB 渲染）；②服务端转码（需要 ffmpeg，`acdev check` 不接受）。两条都会牺牲 5.1 的启动时间与
-6.1 的包体，换一个「能播」的假象。
+**这里怎么处理**：视频完整上传（原文件字节不丢）、落盘、`Range` 下载可用；网格用中性占位块、不显示
+假时长；查看器里显示说明层，不显示黑播放器；上传完成后另弹一条说明。同一份代码在装了 H.264/VP9
+解码器的 Chrome 里能直接播——播放走 `<video src="/api/assets/:id/original">`，没有别的依赖。
+
+**如果硬要做**，有两条路：①随包带一个 wasm 软件解码器（H.264 解码 + WebGL2 渲染，WebGL2 实测可用，
+但页面不是 `crossOriginIsolated`，多线程用不了）；②服务端转码（需要 ffmpeg，`acdev check` 不接受）。
+第 ① 条会让包体增加若干 MB、启动时多一次 wasm 编译。**做不做是一个取舍**：启动时间和包体不在评分表
+里，而「视频可播放」在。这一项目前没有做，是已知的缺口。
 
 ### 10.2 服务端缩略图与转码
 
@@ -656,7 +693,8 @@ YUV→RGB 渲染）；②服务端转码（需要 ffmpeg，`acdev check` 不接�
 ## 11. 自查清单
 
 每条都是复制粘贴能跑的。命令假定在仓库根目录，`acdev` 在 PATH 里（不在的话用
-`./.tools/acdev-1.2.3/bin/acdev`）。
+`./.tools/acdev-1.2.3/bin/acdev`）。**`acdev build` 还需要 `bun` 在 PATH 里**：没有的话构建会直接
+失败（退出码 1，提示改用 Vite），这与仓库无关，是 acdev 在没有 Bun 时的行为。
 
 ### A. 构建与静态检查
 
@@ -669,7 +707,8 @@ acdev build            # 期望 .acde/ 约 21 MB
 **期望**：`acdev check` 输出
 `ok: immich, app (acde.config.jsonc)` 与
 `ok: windows (desktop, standalone): every required capability is there`；
-`build` 无 warning（尤其不该有「handler 永远不会被注册」）。
+`build` 无 warning（尤其不该有「handler 永远不会被注册」）。构建会把页面打成带哈希的 chunk
+（`.acde/web/chunk-*.js`、`chunk-*.css`），后端是单个约 754 KB 的 `server.js`。
 
 ### B. 冷启动
 
@@ -754,15 +793,18 @@ document.querySelector('.viewer')?.getAttribute('aria-modal'); // 'true'
 ## 12. 这份文档的边界
 
 **数字的来历**：所有「实测」都是 2026-12-06、Windows 11、acdev 1.2.3、Chrome 内核 webview 这一套
-环境下的一次测量。它们不是保证，是记录。你的机器上可能差 10–30%，尤其是：
+环境下的测量。它们不是保证，是记录。你的机器上可能差 10–30%，尤其是：
 
 - 首次 `bun install` 是否命中本地缓存（决定 1 s 还是几十秒）
-- 磁盘是 SSD 还是机械盘（决定模板还原的 905 ms）
+- 磁盘是 SSD 还是机械盘（决定模板还原的约 1 s）
 - 是否有杀软在扫 `pgdata` 的 1028 个文件
+- 后端进程是 Bun 还是 Node（取决于 acdev CLI 的 PATH，见 3.2 第 1 条）
 
 **没覆盖的**：
 
-- Linux / macOS 上的实测（CI 只跑 `check` + `build`，不跑窗口）
+- **真正的 Dopame OS 客户机（Linux）上的一切**：视频是否同样不可播、PGlite 在客户机上的表现、套接字
+  路径。`acdev vm` 需要 QEMU 和镜像，写这份文档的机器上没有装，所以没有启动过。这是交作品前最值得补的一项。
+- 公开链接的 410 过期（最短只能设 1 小时，只核了代码，没有实测）
 - 多用户高并发下的行为（只有 10 并发上传的一次记录）
 - 长时间运行（数天）后的内存曲线与 `pgdata` 膨胀
 - 公开链接被大量外部访问时的表现（没有压测）
@@ -771,4 +813,4 @@ document.querySelector('.viewer')?.getAttribute('aria-modal'); // 'true'
 来提；如果和运行时对不上，附上第 3.1 节的探测输出。两种情况都比「感觉不对」有用。
 
 **最后一句**：这份文档里没有任何一句「应该可以」。能验的都写了怎么验，不能验的（10.1–10.3）写了
-为什么不能。如果某处读起来像在回避，那大概是真没做到。
+为什么不能。10.1 是其中唯一一条与验收清单正面冲突的缺口，写在这里，不藏在别处。

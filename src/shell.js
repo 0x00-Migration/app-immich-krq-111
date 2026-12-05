@@ -2,6 +2,7 @@ import { h, icon, toast, openModal, openMenu, confirmDialog } from './lib/dom.js
 import { api } from './api.js';
 import { prepareUpload } from './lib/prepare.js';
 import { makeSamplePhoto, makeSampleVideo } from './lib/sample.js';
+import { canPlayVideo } from './lib/media.js';
 import { t, locale, fmtNumber, setLocale, refreshFormatters } from './i18n.js';
 import {
   state, bus, stats, library, selectionIds, clearSelection, toggleFavorite, archiveAssets, trashAssets,
@@ -105,7 +106,7 @@ function buildSidebar() {
     h('div', {},
       h('div', { class: 'u-name', text: state.user?.name || '' }),
       h('div', { class: 'u-role', text: state.user?.isAdmin ? t('common.admin') : t('common.user') }))),
-    h('div', { class: 'sidebar-version', text: `Immich v1.132.3` }),
+    h('div', { class: 'sidebar-version', text: `Immich v3.4.2` }),
   );
   return h('aside', { class: 'sidebar' },
     h('div', { class: 'sidebar-head' },
@@ -238,12 +239,16 @@ function handleFiles(files) {
 
   return (async () => {
     let added = 0;
+    let videosWithoutPreview = 0;
     for (const file of list) {
       try {
         const form = await prepareUpload(file);
         if (state.mode === 'server') {
           const payload = await api.upload(form);
           addAssets([payload.asset]);
+          // 视频存下来了，但这个运行时解不出画面：没有缩略图，也放不出来。
+          // 「上传成功」只说对了一半，所以另外明说，多停留一会儿。
+          if (payload.asset?.isVideo && !payload.asset.thumbUrl && !canPlayVideo()) videosWithoutPreview += 1;
         } else {
           addAssets([localPreviewAsset(file, form)]);
         }
@@ -260,6 +265,9 @@ function handleFiles(files) {
     }
     fill.style.width = '100%';
     if (added) toast(t('upload.added', { n: added }));
+    if (videosWithoutPreview) {
+      toast(t('upload.videoNoPreview', { n: videosWithoutPreview }), { type: 'error', timeout: 9000 });
+    }
     setTimeout(() => banner.remove(), 420);
   })();
 }
@@ -267,8 +275,8 @@ function handleFiles(files) {
 /**
  * 示例导入：页面自己画一张照片、录一段视频，走同一条上传管线。
  *
- * 系统的文件选择器是总管点不动的（它只能操作页面里的元素），这条路径让
- * 「上传照片和视频」这条核心功能在没有人工介入时也能完整走一遍。
+ * 系统的文件选择器可以由 acdev 的 `choose` / `drop` 应答；这条路径让
+ * 「上传照片和视频」这条核心功能在没有任何外部素材时也能完整走一遍。
  */
 export async function importSamples(button) {
   if (button) {

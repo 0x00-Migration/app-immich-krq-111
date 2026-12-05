@@ -199,16 +199,20 @@ export function createApi(context: ApiContext) {
     }
     if (downloadName) headers['content-disposition'] = `inline; filename*=UTF-8''${encodeURIComponent(downloadName)}`
 
-    // 用 node:fs 读字节，不碰 Bun.file：运行时的后端沙箱里没有 Bun 全局，
-    // 只有 dev-server（真 Bun）才认它。视频拖动依赖下面的 206 分支。
+    // 用 node:fs 读字节，不碰 Bun.file：后端进程可能是 Node（acdev CLI 的 PATH 里
+    // 没有 bun 时就是），那里没有 Bun 全局；只有 dev-server（真 Bun）才认它。
+    // 视频拖动依赖下面的 206 分支。
     const bytes = await readFile(absolute)
 
     if (range) {
-      const match = /bytes=(\d*)-(\d*)/.exec(range)
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
       if (match) {
-        const start = match[1] ? Number(match[1]) : 0
-        const end = match[2] ? Math.min(Number(match[2]), bytes.byteLength - 1) : bytes.byteLength - 1
-        if (start <= end) {
+        const size = bytes.byteLength
+        const suffix = !match[1] && match[2] ? Number(match[2]) : null
+        // RFC 9110: `bytes=-N` means the LAST N bytes; `bytes=N-` means N to the end.
+        const start = suffix !== null ? Math.max(0, size - suffix) : match[1] ? Number(match[1]) : 0
+        const end = match[2] && suffix === null ? Math.min(Number(match[2]), size - 1) : size - 1
+        if (start < size && start <= end) {
           const chunk = bytes.subarray(start, end + 1)
           return new Response(chunk, {
             status: 206,
@@ -790,7 +794,9 @@ export function createApi(context: ApiContext) {
       if (action === 'share-link' && method === 'POST') {
         if (!album.isOwner) return fail('forbidden', '只有所有者能创建公开链接', 403)
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
-        const hours = Number(body.expiresInHours)
+        // 有效期按整小时算；小数或负数不是界面会发的值，但不能让它变成 500。
+        const hoursRaw = Number(body.expiresInHours)
+        const hours = Number.isFinite(hoursRaw) && hoursRaw > 0 ? Math.max(1, Math.ceil(hoursRaw)) : 0
         const password = typeof body.password === 'string' ? body.password : ''
         const slug = randomUUID().replace(/-/g, '').slice(0, 22)
         await repo.db.query(
@@ -798,7 +804,7 @@ export function createApi(context: ApiContext) {
                 share_password_hash = $3,
                 share_expires_at = case when $4 > 0 then now() + ($4 || ' hours')::interval else null end
             where id = $1`,
-          [albumId, slug, password ? await hashPassword(password) : null, Number.isFinite(hours) ? String(hours) : '0'],
+          [albumId, slug, password ? await hashPassword(password) : null, String(hours)],
         )
         return json({ album: await repo.albumForUser(user.id, albumId), slug })
       }

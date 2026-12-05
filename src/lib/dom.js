@@ -20,6 +20,9 @@ export function h(tag, attrs = {}, ...children) {
   }
   // 总管读的是语义（角色 + 名字），不是像素：纯图标按钮和没有 label 的输入框
   // 用 title / placeholder 兜底出一个可访问名，免得界面上出现"无名按钮"。
+  // 注意 aria-label 的优先级高于 <label>：输入框如果包在 <label> 里，调用方
+  // 要显式给一个和标签一致的 aria-label（见 views/auth.js 的 field()），
+  // 否则这里会把「密码」盖成占位符「至少 8 位」。
   if (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby')) {
     if (tag === 'button' && !el.textContent.trim()) {
       const name = el.getAttribute('title');

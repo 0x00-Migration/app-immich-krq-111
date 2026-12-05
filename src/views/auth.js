@@ -1,8 +1,12 @@
-import { h, icon, toast, assetUrl } from '../lib/dom.js';
+import { h, icon, assetUrl } from '../lib/dom.js';
 import { t } from '../i18n.js';
 import { api } from '../api.js';
+import { canPlayVideo, videoPlaceholder } from '../lib/media.js';
 
 function field(label, input, hint) {
+  // aria-label 的优先级高于 <label>，而 h() 在创建输入框时已经按 placeholder
+  // 补了一个（「至少 8 位」）。这里无条件改回标签文字，否则密码框的名字是占位符。
+  input.setAttribute('aria-label', label);
   return h('label', { class: 'auth-field' },
     h('span', { class: 'auth-label', text: label }),
     input,
@@ -16,7 +20,7 @@ function shell(title, subtitle, form, foot) {
       h('div', { class: 'auth-brand' },
         h('div', { class: 'brand-mark' }),
         h('div', {}, h('div', { class: 'auth-app', text: t('app.name') }),
-          h('div', { class: 'auth-version', text: 'Dopame OS · v1.132.3' })),
+          h('div', { class: 'auth-version', text: t('app.upstream') })),
       ),
       h('h1', { class: 'auth-title', text: title }),
       h('p', { class: 'auth-subtitle', text: subtitle }),
@@ -182,25 +186,38 @@ export async function renderPublicAlbum(root, slug, code, options = {}) {
 
   card.classList.add('wide');
   const grid = h('div', { class: 'public-grid' });
+  const decodable = canPlayVideo();
+  let unplayableVideos = 0;
   for (const asset of payload.assets) {
     // Uploaded assets stream from disk; demo assets are painted from the seed,
-    // same as in the library, so a public link works for both.
-    const playable = asset.isVideo && asset.originalUrl;
-    const media = playable
-      ? h('video', {
+    // same as in the library, so a public link works for both. A video only
+    // gets a <video> element when this runtime can actually decode it —
+    // otherwise it would be a broken player with no explanation.
+    const playable = asset.isVideo && asset.originalUrl && decodable;
+    let media;
+    if (playable) {
+      media = h('video', {
         class: 'public-media',
-        src: asset.originalUrl || undefined,
+        src: asset.originalUrl,
         poster: asset.posterUrl || undefined,
         controls: true,
         preload: 'metadata',
-      })
-      : h('img', {
+      });
+    } else if (asset.isVideo && !asset.posterUrl && !asset.thumbUrl) {
+      unplayableVideos += 1;
+      media = videoPlaceholder({ label: asset.fileName || '' });
+    } else {
+      media = h('img', {
         class: 'public-media',
         src: assetUrl({ ...asset, customUrl: asset.originalUrl || asset.posterUrl || asset.thumbUrl || undefined }, 640),
         alt: asset.fileName || '',
         loading: 'lazy',
       });
+    }
     grid.append(h('div', { class: 'public-tile' }, media));
+  }
+  if (unplayableVideos) {
+    grid.after(h('p', { class: 'share-hint', role: 'status', text: t('viewer.noVideo') }));
   }
 
   const subtitle = [t('share.by', { name: payload.album.ownerName })];
@@ -215,10 +232,6 @@ export async function renderPublicAlbum(root, slug, code, options = {}) {
   if (!payload.assets.length) {
     card.append(h('p', { class: 'auth-subtitle', text: t('common.items', { n: 0 }) }));
   }
-}
-
-export function showDemoNotice() {
-  toast(t('auth.demoNote'));
 }
 
 export { icon };

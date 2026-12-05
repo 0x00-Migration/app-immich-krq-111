@@ -234,7 +234,7 @@ export const jobs = [
 ];
 
 export const libraryMeta = {
-  version: 'v1.132.3',
+  version: 'v3.4.2',
   server: 'immich.local',
   totalAssets: assets.length,
   storageUsed: 96.7,
