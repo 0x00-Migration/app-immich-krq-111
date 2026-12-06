@@ -14,6 +14,7 @@ import {
   verifyPassword,
 } from './security'
 import { seedDemoLibrary } from './seed'
+import { renderVideoFrames } from './video'
 import type { AppRuntime } from './runtime'
 
 const COOKIE = 'immich_session'
@@ -282,6 +283,21 @@ export function createApi(context: ApiContext) {
     let posterPath: string | null = null
     if (posterPart instanceof File && posterPart.size > 0) {
       posterPath = await storeFile(posterPart, 'posters', id, imageExtension(posterPart))
+    }
+
+    // 视频的封面帧由后端 ffmpeg 抽（页面截不出来：见 src/backend/video.ts 的说明）。
+    // 抽不出来不是错误——没有封面帧的视频在网格与查看器里走中性占位，不假装有画面。
+    if (declaredKind === 'video' && !posterPath) {
+      const generated = await renderVideoFrames({
+        source: join(runtime.dataRoot, originalPath),
+        poster: join(runtime.dataRoot, 'posters', `${id}.jpg`),
+        thumb: join(runtime.dataRoot, 'thumbs', `${id}.jpg`),
+        durationMs: Number(meta.durationMs) || null,
+      })
+      if (generated.poster) {
+        posterPath = join('posters', `${id}.jpg`)
+        if (!thumbPath) thumbPath = generated.thumb ? join('thumbs', `${id}.jpg`) : posterPath
+      }
     }
 
     // EXIF comes off the bytes the server received, not from what the page claims.
@@ -890,12 +906,13 @@ export function createApi(context: ApiContext) {
         boot,
         dataRoot: runtime.dataRoot,
         // 这一组是「上游要三个服务，这里各是什么」的机器可读回答。写实测，
-        // 不写设想：valkey 没有队列（上传同步写），ffmpeg 不转码，而且这个
-        // 运行时没有视频解码器，播放只能在带解码器的浏览器里发生。
+        // 不写设想：valkey 没有队列（上传同步写）；ffmpeg 只用系统自带的那个，
+        // 而且只抽视频封面帧、不转码；播放靠运行时自己的解码器（Dopame OS 客户机
+        // 有，Windows 的 acdev dev 窗口没有）。
         services: {
           postgresql: 'pglite (PostgreSQL 19, WebAssembly, in-process)',
           valkey: 'not used: uploads are written synchronously, import_job records the result',
-          ffmpeg: 'not used: no transcode; thumbnails are drawn in the page; playback needs a video decoder the Dopame webview does not ship',
+          ffmpeg: 'only for video poster frames (src/backend/video.ts), no transcode; uses the ffmpeg the OS ships',
           machineLearning: 'disabled (out of the checklist)',
         },
       })

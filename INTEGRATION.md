@@ -51,8 +51,9 @@
 | 依赖总数 | 运行时依赖 1 个（pglite）；开发依赖 1 个（`.acde-sdk`，本地 file:） | `package.json` |
 | 代码量 | `src/` 37 个文本文件 11,739 行（前端 8,949 / 后端 2,790），另有 4 个随包二进制（wasm/data/gz）与 `scripts/` 2 个文件 135 行 | `wc -l` |
 
-两个依赖，没有第三个。`acdev check` 不接受的原生模块（`sharp`、`ffmpeg`、`isolated-vm`、
-`onnxruntime`）一个都没进来 —— 这是整个迁移方案的前提，见第 9、10 节。
+两个依赖，没有第三个。`acdev check` 不接受的原生模块（`sharp`、`isolated-vm`、`onnxruntime`）一个都
+没进来 —— 这是整个迁移方案的前提，见第 9、10 节。唯一的外部程序是系统自带的 `ffmpeg`，只用它抽视频
+封面帧，不进包、不转码（第 10.2 节）。
 
 ---
 
@@ -140,19 +141,21 @@ await new Promise(r => c.toBlob(b => {
 | --- | --- | --- | --- | --- |
 | **后端进程里有没有 `Bun` 取决于启动方式** | 用 acdev CLI 启动时，CLI 的 PATH 里有 `bun`，后端子进程就是 `bun.exe`；没有就是 `node.exe`（实测同一仓库两种都出现过） | 任何只在 Bun 里存在的 API（`Bun.file`、`Bun.serve`）在后端里都不可靠 | 文件读写只用 `node:fs`；`scripts/dev-server.ts` 那套真 Bun 的写法不进后端 | `src/backend/api.ts` → `serveFile`（有注释说明为什么不碰 `Bun.file`） |
 | **canvas 只有 PNG 编码器** | 请求 `image/jpeg`，返回的 `blob.type` 是 `image/png`，头 `89 50 4e 47` | 示例照片、缩略图、视频封面全都不是 JPEG | 按 **Blob 的 MIME**（浏览器跟着真实编码器给）定扩展名与响应头，不按「请求了什么」；服务端的文件头校验一点没放松 | `src/lib/sample.js`、`src/backend/api.ts` → `imageExtension()` / `mimeOf()` |
-| **没有视频解码器** | `canPlayType` 对 `video/webm`、`video/mp4`、`video/mp4;codecs=avc1` **全返回空字符串**；`MediaSource` 不存在；WebCodecs 的 `VideoDecoder` 存在但对 avc1/vp9 都不支持 | 视频在这个窗口里放不出来，也取不到封面帧 | 视频仍完整上传、落盘、`Range` 下载；网格用中性占位块，查看器显示一句说明而不是黑播放器 | `src/lib/media.js` → `canPlayVideo()`；`src/views/viewer.js`、`src/views/grid.js`、`src/views/auth.js` |
+| **视频解码器取决于运行时（不是平台性质）** | Windows 的 acdev dev 窗口：`canPlayType` 对 `video/webm`、`video/mp4`、`avc1` **全空**，`MediaSource` 不存在，WebCodecs 的 `VideoDecoder` 存在但对 avc1/vp9 都不支持。**Dopame OS 客户机（2026-12-06 实测）**：`mp4`/`webm`/`avc1`/`hevc`/`vp09` 都返回 `maybe`，`<video>` 真能播 H.264（画面在屏上），`MediaSource` 仍不存在，`VideoDecoder` 支持 `avc1`/`vp8`/`vp09`、不支持 `av01` | 播放判定不能写死「放不出来」，也不能写死「一定能放」 | `canPlayVideo()` 按运行时的真实回答决定：能播就上 `<video>`，不能播显示一句说明而不是黑播放器；视频仍完整上传、落盘、`Range` 下载 | `src/lib/media.js` → `canPlayVideo()`；`src/views/viewer.js`、`src/views/grid.js`、`src/views/auth.js` |
+| **视频帧拷不进 canvas** | Dopame OS 客户机实测：`drawImage(video)` 不报错但得到**全黑**；`createImageBitmap(video)` 报 `NotSupportedError`；`requestVideoFrameCallback` 不存在 | 页面里截「视频封面帧」不可行——截出来是一张黑图，比没有封面更糟 | 封面帧由**后端 ffmpeg** 抽（Dopame OS 自带 `/usr/bin/ffmpeg`，实测在应用 bwrap 沙箱里能调用）；抽不出来就不放封面，用中性占位块 | `src/backend/video.ts` → `renderVideoFrames()`；页面只读 `<video>` 的尺寸与时长（`src/lib/prepare.js`） |
 | **`MediaRecorder` 没有可用编码器** | 构造得出对象，但 `isTypeSupported` 对 vp8/vp9/av01/h264 全 false；**强构造**（不传 mimeType）也在 `start()` 后抛 `Unsupported mimeType` | 示例导入录不出视频 | 示例导入只出照片，并弹一句「这个运行时没有视频编码器，视频已跳过」 | `src/lib/sample.js` → `makeSampleVideo()` 返回 null；`src/shell.js` → `importSamples()` |
 | **系统的文件选择器可以被自动化应答** | `acdev choose open <文件>` 能应答点「上传」弹出的原生选择器，`acdev drop <文件>` 能把文件拖进页面；实测 JPEG 与 MP4 都在 1 s 内传完 | 评测方可以上传**真实的视频**，并期待它能播（见第 10.1 节） | 上传管线对照片和视频一视同仁；视频解不出画面时界面明说，不显示假时长或占位图 | `src/shell.js` → 上传流程；`src/lib/prepare.js` → `prepareVideo()` |
-| **音频有解码，视频没有** | `audio.canPlayType('audio/mpeg')` 有值；视频全空 | 说明不是「媒体栈整体缺失」，是视频解码器没编进去 | 不做任何音频相关假设；`<video>` 的播放分支按探测结果走 | `src/lib/media.js` → `canPlayVideo()` |
+| **音频与视频解码不在同一层** | `audio.canPlayType('audio/mpeg')` 两台机器都有值；视频解码则**看运行时**（见上面第 3 条：客户机有，Windows dev 窗口没有） | 不能把「音频能播」当成「视频也能播」的证据 | 不做任何音频相关假设；播放分支只按 `canPlayVideo()` 的探测结果走 | `src/lib/media.js` → `canPlayVideo()` |
 | **运行时会切断迟迟不回字节的请求** | 延迟 9 s 的请求成功；12 s 的在 8.1–10.4 s 被切断，页面侧得到 `Failed to fetch` | 任何单个请求都不能接近这个上限 | 创建管理员改为单事务批量写入（185–457 ms）；其余请求都在百毫秒级 | `src/backend/seed.ts` → `seedDemoLibrary()` |
 
-**这里只有第 2 条是能靠代码绕过去的**（改命名，不改校验）。第 1 条是启动方式造成的，不是平台性质；第 3、4 条是运行时缺件，绕不过去，只能降级并说明；第 5、7 条是平台行为，代码只能适应。这是第 10 节的前提。
+**其中真正能靠代码绕过去的只有第 2 条**（改命名，不改校验）。第 1 条是启动方式造成的，不是平台性质；第 3、4、5 条是运行时能力——第 3 条在两套运行时上答案不同，所以代码只能**探测后分流**；第 4 条（截不到视频帧）用后端 ffmpeg 绕过去了；第 5 条（没有视频编码器）绕不过去，只能降级并说明；第 6、8 条是平台行为，代码只能适应。这是第 10 节的前提。
 
 ### 3.3 一条原则：缺能力时明说，不假装
 
 落到界面上的几处：
 
-1. 视频点开 → `.stage-note` 说明「这个运行时没有视频解码器，只能下载原文件」，视频元素本身隐藏。
+1. 视频点开 → 运行时解不出画面时，`.stage-note` 说明「这个运行时没有视频解码器，只能下载原文件」，
+   视频元素本身隐藏；客户机上能解码，直接给播放器。
 2. 时间线与查看器里没有封面帧的视频 → 中性的视频占位块（`.video-blank`），**不显示时长**，也不拿按 seed 画出来的风景照冒充视频画面。
 3. 上传了视频但解不出画面 → 除了「已上传 N 个项目」，再弹一条说明（停留 9 秒）。
 4. 示例导入 → 照片进库 + 一条 toast 说明视频为什么没来。
@@ -455,10 +458,11 @@ $ACDE_APP_DATA/                    (Windows 上 ~/.local/share/acde/apps/immich)
 EXIF 只从**服务端收到的字节**里读（`readExif`），且只对 `.jpg`/`.jpeg`；页面声称的 `meta.make`
 等只在没有 EXIF 时兜底。这条是「EXIF 不是页面填的」的实现依据。
 
-**视频的宽高与时长在这个运行时是空的**（`width=0`、`height=0`、`duration_ms=null`）：页面要拿
-这两个值就得用 `<video>` 解元数据，而 webview 没有解码器，`prepareVideo` 直接降级成只存文件。
-所以 `search_assets` / `get_asset` 返回的视频 `size` 会是 `{width:0,height:0}` —— 不是漏填，
-是解不出来。照片没有这个问题（`createImageBitmap` 能解）。
+**视频的宽高与时长取决于运行时的解码器**：页面用 `<video>` 解元数据（`prepareVideo`），解得出就把
+`width`/`height`/`durationMs` 一起提交——Dopame OS 客户机解得出（实测 640×360、3 s），Windows 的
+acdev dev 窗口解不出，于是 `width=0`、`height=0`、`duration_ms=null`，视频文件照样存下。所以
+`search_assets` / `get_asset` 返回的视频 `size` 在 dev 窗口里是 `{width:0,height:0}`——不是漏填，
+是那个运行时解不出来；在客户机上就是真实尺寸。
 
 ### 7.4 `Range` 与一个诚实的限制
 
@@ -654,36 +658,49 @@ gh api "repos/immich-app/immich/contents/server/src/schema/tables/user.table.ts?
 
 ---
 
-## 10. 平台做不到的三件事
+## 10. 两处取舍与一处关闭
 
-写这一节的原因：审阅时最容易被当成「没做完」的，其实是「运行时没有」。分开说清楚。
+这一节写的是**主动没做的**，而不是「做不到」——第一版把它写成了「平台做不到的三件事」，在客户机上实测之后
+其中一件已经不成立（视频能播），所以改了标题也改了内容。
 
-### 10.1 视频播放
+### 10.1 视频播放：分运行时（客户机上成立）
 
-**这一条和验收规则正面冲突，需要如实说明**：核心功能清单第 ② 条写的是「网页上传照片和视频，生成缩略图、
-**视频可播放**」。在这个运行时里，视频能上传、能存、能下载，但**放不出来、也没有缩略图**。
+核心功能清单第 ② 条是「网页上传照片和视频，生成缩略图、**视频可播放**」。**在 Dopame OS 客户机上这一条成立**，
+在 Windows 的 acdev dev 窗口里不成立，两套运行时的差别是真实的、也是量过的（见 3.2 第 3 条）。
 
-**平台现状**：webview 没有视频解码器（3.2 第 3 条），WebCodecs 存在但对 avc1/vp9 都不支持。`<video src>`
-能加载、能拿到元数据都不是保证，`play()` 会失败。按 3.1 的探测方法，你可以在自己的机器上重跑一遍。
+客户机上的实测记录（2026-12-06）：
 
-**这里怎么处理**：视频完整上传（原文件字节不丢）、落盘、`Range` 下载可用；网格用中性占位块、不显示
-假时长；查看器里显示说明层，不显示黑播放器；上传完成后另弹一条说明。同一份代码在装了 H.264/VP9
-解码器的 Chrome 里能直接播——播放走 `<video src="/api/assets/:id/original">`，没有别的依赖。
+- 上传 `sample.mp4`（H.264 yuv420p 640×360 3 s，283 KB）→ 201，资产带 `thumbUrl` + `posterUrl`。
+- 封面帧 640×360 JPEG 27 KB、缩略图 460×258 JPEG 12 KB，像素明暗跨度 487/765，不是黑图。
+- 点开查看器 → `<video>` 的 `videoWidth/videoHeight` = 640×360、`paused=false`、`currentTime` 前进；
+  屏幕截图里有画面（彩色测试卡 + 它自带的时间码）。
+- 暂停有效；`currentTime = 2.6` 后 `readyState=4`、`error=null`（拖动走 `/api/assets/:id/original` 的
+  `Range` 206）。
 
-**如果硬要做**，有两条路：①随包带一个 wasm 软件解码器（H.264 解码 + WebGL2 渲染，WebGL2 实测可用，
-但页面不是 `crossOriginIsolated`，多线程用不了）；②服务端转码（需要 ffmpeg，`acdev check` 不接受）。
-第 ① 条会让包体增加若干 MB、启动时多一次 wasm 编译。**做不做是一个取舍**：启动时间和包体不在评分表
-里，而「视频可播放」在。这一项目前没有做，是已知的缺口。
+代码怎么分流：`canPlayVideo()`（`src/lib/media.js`）按 `canPlayType('video/webm') || canPlayType('video/mp4')`
+的真实回答决定；能播就上 `<video src=/api/assets/:id/original>`，不能播就显示一句说明而不是黑播放器。
+没有 wasm 软解，也不需要——客户机有自己的解码器。
 
-### 10.2 服务端缩略图与转码
+**在 Windows dev 窗口里**：`canPlayType` 全空，视频只剩「上传、落盘、下载、说明层」。这是开发机的限，
+不是产品的限；验收在 Dopame OS 上做。
 
-上游用 `sharp` / `ffmpeg`。它们是原生二进制，装不进包。这里把这件事挪到**页面**做
-（`createImageBitmap` + canvas），代价是：
+### 10.2 缩略图：照片在页面，视频在后端 ffmpeg
 
-- 页面解不开的格式（HEIC 等）不能入库 —— 界面会当场说明，不留一张永远显示不出来的图。
-- 缩略图在这个运行时是 PNG（体积是 JPEG 的 2–4 倍）。
+上游用 `sharp` / `ffmpeg` 两个原生组件。这里：
 
-### 10.3 机器学习
+- **照片**：页面用 `createImageBitmap` + canvas 画（`src/lib/prepare.js`）。页面解不开的格式（HEIC 等）
+  当场说明并拒收，不留一张永远显示不出来的图。
+- **视频**：页面**做不到**——这个 webview 的 `drawImage(video)` 给全黑、`createImageBitmap(video)` 报
+  `NotSupportedError`（3.2 第 4 条）。所以改由后端调系统自带的 `ffmpeg` 抽一帧
+  （`src/backend/video.ts` → `renderVideoFrames()`）：封面 900 px 封顶、缩略图 460 px，只缩不放，
+  抽不出来就没有封面（中性占位块）。Dopame OS 自带 `/usr/bin/ffmpeg`，实测在应用 bwrap 沙箱里
+  （`--ro-bind /usr /usr`，`--seccomp 8`）能正常调用。
+- **代价**：视频封面帧的存在依赖机器的 ffmpeg；没有它的环境，视频仍能上传和播放，只是没有封面。
+  这一点写在 README 的「已知限制」里，验收时照得到。
+
+没有做的是**转码**（多码率、换封装）：原文件按 `Range` 原样给页面，客户机的解码器认得 H.264。
+
+### 10.3 机器学习（按清单关闭）
 
 人脸聚类、智能搜索、语义检索全部关闭。这是清单要求，不是能力不足。「人物」页的人物来自演示库预置，
 上传的照片不会被自动归入某个人。
@@ -792,25 +809,32 @@ document.querySelector('.viewer')?.getAttribute('aria-modal'); // 'true'
 
 ## 12. 这份文档的边界
 
-**数字的来历**：所有「实测」都是 2026-12-06、Windows 11、acdev 1.2.3、Chrome 内核 webview 这一套
-环境下的测量。它们不是保证，是记录。你的机器上可能差 10–30%，尤其是：
+**数字的来历**：除注明「客户机」的几条之外，所有「实测」都是 2026-12-06、Windows 11、acdev 1.2.3、
+Chrome 内核 webview 这一套环境下的测量。它们不是保证，是记录。你的机器上可能差 10–30%，尤其是：
 
 - 首次 `bun install` 是否命中本地缓存（决定 1 s 还是几十秒）
 - 磁盘是 SSD 还是机械盘（决定模板还原的约 1 s）
 - 是否有杀软在扫 `pgdata` 的 1028 个文件
 - 后端进程是 Bun 还是 Node（取决于 acdev CLI 的 PATH，见 3.2 第 1 条）
 
+**客户机上已经量过的**（2026-12-06，QEMU/WHPX，镜像 `dopameos-20261205`，`acde/1.1.1-ces.2`，
+Linux 7.3.5-ackernel，Bun 1.4.4）：
+
+- 冷启动、建管理员（预置 484 项）、上传照片、上传视频、出封面帧、播放与拖动：都成立。
+- 视频解码与 WebCodecs 的支持面：见 3.2 第 3 条。
+- 系统自带 `/usr/bin/ffmpeg`（libavcodec 63）与 GStreamer，应用沙箱里能调用。
+
 **没覆盖的**：
 
-- **真正的 Dopame OS 客户机（Linux）上的一切**：视频是否同样不可播、PGlite 在客户机上的表现、套接字
-  路径。`acdev vm` 需要 QEMU 和镜像，写这份文档的机器上没有装，所以没有启动过。这是交作品前最值得补的一项。
-- 公开链接的 410 过期（最短只能设 1 小时，只核了代码，没有实测）
-- 多用户高并发下的行为（只有 10 并发上传的一次记录）
-- 长时间运行（数天）后的内存曲线与 `pgdata` 膨胀
-- 公开链接被大量外部访问时的表现（没有压测）
+- 客户机上的并发（10 并发上传那次是 Windows 上量的）与断网重连。
+- 公开链接的 410 过期（最短只能设 1 小时，只核了代码，没有实测）。
+- 长时间运行（数天）后的内存曲线与 `pgdata` 膨胀。
+- 公开链接被大量外部访问时的表现（没有压测）。
+- 客户机上应用图标那一条控制台告警（桌面请求 `.../immich/web/icon.svg` 时偶发 404，包里确实有这个
+  文件，判为桌面侧的刷新时机问题，没有深挖）。它不影响任何核心功能。
 
 **怎么指出错误**：这份文档如果和代码对不上，以代码为准 —— 请带着「文件 + 函数名 + 你期望的行为」
 来提；如果和运行时对不上，附上第 3.1 节的探测输出。两种情况都比「感觉不对」有用。
 
-**最后一句**：这份文档里没有任何一句「应该可以」。能验的都写了怎么验，不能验的（10.1–10.3）写了
-为什么不能。10.1 是其中唯一一条与验收清单正面冲突的缺口，写在这里，不藏在别处。
+**最后一句**：这份文档里没有任何一句「应该可以」。能验的都写了怎么验，验过的写了在哪台机器上验的。
+第 10 节剩下的两条（转码、机器学习）是取舍，不是缺陷。

@@ -1,7 +1,9 @@
 # Immich for Dopame OS
 
 > 迁移自 [immich-app/immich](https://github.com/immich-app/immich)，自托管照片与视频管理。
-> 现在是一个能装、能用的应用：首次创建管理员、网页上传照片与视频、时间线看 EXIF、建相册并分享给另一个用户，四条都在随包后端上跑通（视频在这个运行时只能存与下载，不能播——见「服务」一节的实测）；另外加了四个原项目没有的功能（公开链接、上传记录、批量调时间、存储体检），总管既能直接调用（10 个功能），也能只靠页面语义把核心功能清单做一遍。
+> 现在是一个能装、能用的应用：首次创建管理员、网页上传照片与视频（缩略图 + 视频可播放）、时间线看 EXIF、建相册并分享给另一个用户，四条都在随包后端上跑通，并在真的 Dopame OS 客户机里逐条实测过；另外加了四个原项目没有的功能（公开链接、上传记录、批量调时间、存储体检），总管既能直接调用（10 个功能），也能只靠页面语义把核心功能清单做一遍。
+>
+> 两套运行时的媒体能力**不一样**，这一点决定了很多设计：Dopame OS 客户机里的 webview 能播 H.264（`canPlayType` 返回 `maybe`，画面实测能上屏），但没有 `MediaSource`，也不能把视频帧拷进 canvas；Windows 上的 acdev dev 窗口则连解码器都没有。视频的封面帧因此改由后端的 `ffmpeg` 抽（Dopame OS 自带 `/usr/bin/ffmpeg`），详见「服务」一节的两张实测表。
 
 > 平台层面的对接细节单独写在一份文档里——契约、进程、启动路径、数据落点、接口清单、运行时能力
 > 边界，以及一份可复制的自查清单：见 [INTEGRATION.md](./INTEGRATION.md)。
@@ -69,12 +71,12 @@ acdev dev            # 打开应用窗口；页面在 http://acde.local/
 - 数据库就是 PostgreSQL：PGlite（PostgreSQL 19 编译成 WebAssembly）跑在后端进程内，集群在 `pgdata/`，迁移在 `src/backend/db/migrations/`。
 - 首次启动不用跑 `initdb`：`backend/vendor/pgdata.template.gz` 是 `scripts/pack-pgdata.ts` 预先打包好的空集群（4.3 MB），首启还原后按需补迁移（幂等）。本机实测：模板路径 1.3 s，退回 `initdb` 路径 6 s 以上。
 - 账号与会话：`scrypt` 口令哈希，会话 cookie（httponly、SameSite=Lax、30 天）存在 `session` 表。
-- 媒体：上传的文件写 `library/YYYY/MM/`，缩略图写 `thumbs/`，视频封面帧（运行时能解码时才有）写 `posters/`；下载支持 `Range`（206），所以视频能拖进度。
+- 媒体：上传的文件写 `library/YYYY/MM/`，缩略图写 `thumbs/`，视频封面帧写 `posters/`（由后端 ffmpeg 抽，抽不出来就没有）；下载支持 `Range`（206），所以视频能拖进度。
 - 文件读取只用 `node:fs`，不碰 `Bun.file`：后端进程可能是 Bun 也可能是 Node（取决于 acdev CLI 的 PATH 里有没有 `bun`，实测两种都出现过），`Bun.*` 在 Node 下不存在；`dev-server.ts` 那套才是真 Bun。这个差异是在 acdev 运行时里发现的（缩略图报 `Bun is not defined`），现在两套环境都验过。
 - 上传可以不带文件选择器：页面用 canvas 画一张照片，运行时能录视频时再用 MediaRecorder 录一段 2.4 s 的，一起走真实上传管线（`src/lib/sample.js`）。这是不准备素材时的替代入口；系统的文件选择器可以由 acdev 的 `choose` / `drop` 应答。
 - EXIF 由后端从收到的字节里解析（`src/backend/exif.ts`，TIFF/Exif 2.3：IFD0 / ExifIFD / GPS IFD），不采信页面声明。
 
-**不迁移的部分**，如实说明：机器学习、智能搜索、人脸聚类关闭（清单要求）；没有手机 App、OAuth、伙伴图库同步、服务端转码（`sharp` / `ffmpeg` 是原生二进制，装不进包）。
+**不迁移的部分**，如实说明：机器学习、智能搜索、人脸聚类关闭（清单要求）；没有手机 App、OAuth、伙伴图库同步、服务端转码（那是 `sharp` / `ffmpeg` 原生二进制进包的事；抽封面帧用的是系统自带的 ffmpeg，见上面的服务表）。
 
 ## 与上游的对应关系
 
@@ -116,14 +118,23 @@ gh api "repos/immich-app/immich/contents/server/src/schema/tables?ref=b6b4b80df1
 | --- | --- |
 | PostgreSQL（+ VectorChord 扩展） | PGlite 0.6.1（PostgreSQL 19 → WebAssembly）随包带，进程内，数据在 `ACDE_APP_DATA/pgdata`。用不到向量检索，所以没有 VectorChord |
 | Valkey | 不需要。没有独立队列进程：上传是同步写，导入记录直接进 `import_job` 表 |
-| ffmpeg | 不需要。视频不转码：原文件按 `Range` 流式给出去。但 Dopame 运行时的内嵌 webview 没有视频解码器（实测 `video.canPlayType` 对 webm/mp4 全返回空），所以在这里视频只做原样存储与下载；播放要在支持解码的普通浏览器里 |
+| ffmpeg | **用系统自带的那个**，只抽视频封面帧，不转码：上传的视频按原字节存，播放时按 `Range` 流式给页面。Dopame OS 自带 `/usr/bin/ffmpeg`（实测同一镜像，2026-12-06），应用沙箱里能调用；没有 ffmpeg 的机器退化成「没有封面帧」，视频照样能播 |
 | 机器学习服务 | 关闭，且不在验收项内 |
 
-代价写在明处，这一条是冷启动时才量出来的：**Dopame 运行时的 webview 只带音频解码，没有视频解码**——`canPlayType` 对 webm / mp4 / h264 全返回空字符串，`MediaSource` 不存在，`MediaRecorder` 构造得出但没有任何可用编码器。结果是：
+**两套运行时的媒体能力不一样**——这不是含糊话，是两台机器上各量了一次：
 
-- 视频可以上传、落盘、下载（原文件字节完整），但在这个运行时里**放不了**，也**取不到封面帧**；页面把它显示成中性的视频占位块加播放图标，并在查看器里说明原因，不显示假的时长或拿别的图冒充封面。
-- 在装了 H.264/VP9 解码器的普通 Chrome 里，同一份代码可以直接播——播放走的是 `<video src=/api/assets/:id/original>`，没有别的依赖。
-- 缩略图同理：桌面 Chrome 的 canvas 给 JPEG，这个运行时的 canvas **只有 PNG 编码器**（请求 `image/jpeg` 也返回 PNG）。所以缩略图按真实字节存成 `.png`、`Content-Type` 给 `image/png`（体积比 JPEG 大 2–4 倍，一张 900 px 宽约 110–350 KB）。若硬按 `.jpg` 命名，后端的文件头校验会当场把它拦下来——冷启动第一轮就是这么坏的。
+| | Dopame OS 客户机（验收环境） | Windows 上的 acdev dev 窗口 |
+| --- | --- | --- |
+| `canPlayType` | `video/mp4`、`video/webm`、`avc1`、`hevc`、`vp09` 都是 `maybe` | 全是空字符串 |
+| `<video>` 播放 | **能播**：H.264 640×360 实测画面在屏上，能暂停、能拖到 2.6 s | 放不出来 |
+| `MediaSource` | 不存在 | 不存在 |
+| WebCodecs `VideoDecoder` | 有，`isConfigSupported`：`avc1` ✓ `vp8` ✓ `vp09` ✓ `av01` ✗ | 有，但什么都不支持 |
+| 把视频帧拷进 canvas | **做不到**：`drawImage(video)` 得到全黑、不报错；`createImageBitmap(video)` 报 `NotSupportedError`；`requestVideoFrameCallback` 不存在 | 同上（且没有可播的视频） |
+| canvas 编码器 | 只有 PNG（请求 `image/jpeg` 也返回 PNG） | 同 |
+
+结论落在代码里：播放走 `<video src=/api/assets/:id/original>`，`canPlayVideo()`（`src/lib/media.js`）按运行时的真实回答决定显示播放器还是说明层；封面帧不走页面——页面截只能是黑图，改由后端 ffmpeg 抽（`src/backend/video.ts`，`renderVideoFrames()`），抽不出来就不放封面，用中性占位块，绝不塞一张黑图。
+
+缩略图仍按真实字节的 MIME 存取：桌面 Chrome 的 canvas 给 JPEG，Dopame 运行时的 canvas 只给 PNG，所以照片缩略图在这个运行时是 `.png`、`Content-Type: image/png`（体积比 JPEG 大 2–4 倍）；视频的封面帧是 ffmpeg 写的 JPEG。
 
 **启动与崩溃（2026-12-06 冷启动实测：Windows 11 + acdev 1.2.3 运行时）**
 
@@ -143,7 +154,7 @@ gh api "repos/immich-app/immich/contents/server/src/schema/tables?ref=b6b4b80df1
 
 上传的写入顺序是**先落盘、再入库**，所以进程在中间被杀，最坏结果是留下一个没人引用的文件，不会出现「库里有记录、文件没了」的破图。那点残留由启动时的清扫兜住。
 
-图片按文件头校验，不引原生依赖：JPEG 要 SOI + 一个 SOF 段（截断的也挡），PNG 要签名 + `IHDR`，WebP/GIF 同理；HEIC 直接拒绝并说明原因。挡下来的会写一条「失败」进上传记录，写明是文件头不对还是截断。视频不做文件头校验——服务端没有解码器，能确认的只有「有字节、非空」。
+图片按文件头校验，不引原生依赖：JPEG 要 SOI + 一个 SOF 段（截断的也挡），PNG 要签名 + `IHDR`，WebP/GIF 同理；HEIC 直接拒绝并说明原因。挡下来的会写一条「失败」进上传记录，写明是文件头不对还是截断。视频不做文件头校验——能确认的只有「有字节、非空」，画面由播放器和 ffmpeg 各自去解。
 
 ## 核心功能怎么验
 
@@ -154,12 +165,20 @@ gh api "repos/immich-app/immich/contents/server/src/schema/tables?ref=b6b4b80df1
 打开应用 → 欢迎页 → 填名字、邮箱（如 `admin@immich.local`）、密码（至少 8 位，两次一致）→ 「创建管理员账户」。
 应看到：直接进入「照片」页，侧栏底部出现你的名字与「管理员」（`POST /api/auth/setup` 的响应里带 `seeded: {assets: 484, albums: 6}`，即已预置 484 项演示数据）。之后再打开是登录页，不再出现创建页。
 
-**2. 网页上传照片和视频，生成缩略图（视频播放受运行时限制，见下）**
+**2. 网页上传照片和视频，生成缩略图、视频可播放**
 
 右上「上传」选文件，或把文件拖进窗口（多选、混合都行）。
-应看到：底部进度条走完 → 提示「已上传 N 个项目」→ 新照片出现在时间线今天的日期组里，缩略图是这张照片本身。视频在这个运行时里解不出画面：时间线上的视频格是一个中性的视频占位块加播放图标（不显示时长，因为解不出来），上传完成后会另弹一条说明；在能解码视频的环境里，视频格显示封面帧与时长。刷新页面、甚至重启应用后都还在（文件在 `library/`，元数据在库里）。
+应看到：底部进度条走完 → 提示「已上传 N 个项目」→ 新照片出现在时间线今天的日期组里，缩略图是这张照片本身。视频格显示**后端抽出来的封面帧**和时长；点开查看器，视频直接播放，带播放/暂停、进度条，能拖动。
 
-关于视频，实话写在前面：**Dopame 运行时的 webview 没有视频解码器**（实测 `canPlayType` 对 webm/mp4 全空）。所以在这里点开视频，看到的是一句「这个运行时没有视频解码器，只能下载原文件」，原文件本身是完整可下载的；同一份代码在装了 H.264/VP9 解码器的普通 Chrome 里能直接播、能拖进度，后端给的是带 `Range` 的 206。
+在 Dopame OS 客户机里逐条实测（2026-12-06，镜像 `dopameos-20261205`，应用 `acde/1.1.1-ces.2`）：
+
+- 拖入 `sample.mp4`（H.264 yuv420p 640×360 3 s，283 KB）→ `POST /api/assets` 返回 201，资产带 `thumbUrl` 与 `posterUrl`；封面 640×360 JPEG（27 KB）、缩略图 460×258 JPEG（12 KB），两者都不是黑图（取样像素明暗跨度 487/765）。
+- 点开该格 → 查看器里 `<video>` 的 `videoWidth/videoHeight` 为 640×360、`paused=false`、播放时间前进；屏幕截图里能看到彩色测试卡的画面与它自带的时间码。
+- 暂停有效；把 `currentTime` 拖到 2.6 s 后 `readyState=4`、`error=null`——拖动走的是 `/api/assets/:id/original` 的 `Range` 206。
+- 拖入 `sample.png`（1200×800）→ 缩略图生成、时间线出现照片格，第 ① 条同时验过。
+- 刷新页面、重启应用后都还在（文件在 `library/`，元数据在库里）。
+
+在 Windows 的 acdev dev 窗口里（没有视频解码器）同一份代码会把视频格显示成中性占位块加播放图标，查看器给一句说明而不是黑播放器——这是降级路径，不是主线。
 
 上传一张带 EXIF 的 JPEG，查看器「详情」面板会显示相机、镜头、ISO、光圈、快门、焦距、GPS——这些是后端从上传字节里解析出来的，不是页面填的。
 
@@ -259,9 +278,12 @@ acdev action immich share_album_with_user '{"albumId":"<albumId>","userEmail":"l
 
 ## 已知限制
 
-- 没有服务端转码与缩略图生成，浏览器解不开的格式（如 HEIC）会导入失败并在「上传记录」里写明原因；绕过页面直接调 `/api/assets` 且不带 `thumb` 字段时，这条记录没有缩略图（页面上的上传与 `upload_asset` 总会带）。
-- **核心功能清单第 ② 条明文要求「视频可播放」，这一条在 Dopame 的内嵌 webview 里不满足**：`canPlayType` 对 webm/mp4 全空，`MediaSource` 不存在，`MediaRecorder` 也没有可用编码器（示例导入因此只出照片，界面会说明）。视频原文件完整、`Range` 下载正常，换到有 H.264/VP9 解码器的浏览器就能播；解不出画面时界面显示中性占位块和一句说明，不显示假的时长或缩略图。缩略图与预览在这个运行时是 PNG，体积比 JPEG 大 2–4 倍。
-- 视频不做文件头校验：服务端没有解码器，能确认的只有「有字节、非空」。
+- 没有服务端转码：视频按原字节存、按 `Range` 流式给页面，不做多码率。缩略图分两路——照片在页面用 canvas 画（`createImageBitmap` + canvas），视频封面帧在后端用系统自带的 `ffmpeg` 抽（`src/backend/video.ts`）。浏览器解不开的格式（如 HEIC）会导入失败并在「上传记录」里写明原因；绕过页面直接调 `/api/assets` 且不带 `thumb` 字段时，照片这条记录没有缩略图（视频仍然会由后端抽帧）。
+- **视频播放依赖运行时自己的解码器**：Dopame OS 客户机有（实测能播 H.264），Windows 的 acdev dev 窗口没有——那里 `canPlayType` 对 webm/mp4 全空，视频只剩「存、下载、说明层」。这不是缺陷隐藏，是同一份代码在两套运行时上的真实差异，见上面「两套运行时的媒体能力不一样」。
+- **封面帧依赖系统 `ffmpeg`**：Dopame OS 自带 `/usr/bin/ffmpeg`（同一镜像实测），应用沙箱里能调用；机器上没有 ffmpeg 时，视频仍然能上传和播放，只是没有封面帧，网格里是一块中性的视频占位块（不显示假的时长）。
+- 页面里拿不到视频帧：这个 webview 的 `drawImage(video)` 得到全黑、`createImageBitmap(video)` 报 `NotSupportedError`、`requestVideoFrameCallback` 不存在。所以任何「把视频画成 canvas 图」的做法在这个运行时都不成立，封面帧只能走后端——这就是 `src/backend/video.ts` 存在的原因。
+- 照片缩略图与预览在这个运行时是 PNG（canvas 只有 PNG 编码器），体积比 JPEG 大 2–4 倍；视频封面帧是 ffmpeg 写的 JPEG。
+- 视频不做文件头校验：能确认的只有「有字节、非空」。
 - 没有机器学习：不做人脸聚类、智能搜索；「人物」页是演示库里预置的人。
 - 单机单进程：数据只在本机的 `ACDE_APP_DATA` 下，没有多端同步。
 - 数据模型与上游有六处结构性偏差（EXIF 内联、`checksum` 类型、`user` / `system_metadata` 改名、公开链接不立表、没有 `asset_face`）；逐条见上面的「与上游的对应关系」，没有藏着。
@@ -270,6 +292,6 @@ acdev action immich share_album_with_user '{"albumId":"<albumId>","userEmail":"l
 - 公开链接目前只能在应用内预览（分享弹窗里的「预览」，进入 `#/public/<slug>`）。`?share=<slug>` 这种带地址栏的入口在外部浏览器里**没有实测可用**：按平台规则，后端只监听应用私有的套接字，外部进程连不上。
 - 运行时会在约 8–10 s 后切断迟迟不回字节的请求（实测 9 s 的请求成功，12 s 的在 8.1–10.4 s 被切断）。目前最慢的请求是创建管理员，185–457 ms。
 - `acdev build` 在 PATH 里没有 `bun` 时会直接失败（退出码 1，提示改用 Vite）；先确认 `bun` 可用再构建。后端由 Bun 还是 Node 运行，取决于 acdev CLI 进程的 PATH 里有没有 `bun`，两种情况应用都能启动。
-- 上面的实测都在 Windows 的 acdev 运行时里做；真正的 Dopame OS 客户机（Linux）上的行为**没有实测**。
+- 大部分实测在 Windows 的 acdev 运行时里做；核心功能 ① ② ③ 在**真的 Dopame OS 客户机**（QEMU + WHPX，镜像 `dopameos-20261205`，`acde/1.1.1-ces.2`，Linux 7.3.5-ackernel）上又走了一遍：建管理员、上传照片与视频、出封面帧、播放与拖动，见上面第 2 条的记录。客户机上没量的是并发与断网这两项。
 - 用 `acdev action` 调 `trash_assets` 时不会停下来问人：`annotations.destructive` 只是标注，实测在 `approved: false` 下照样执行（进回收站，30 天内可恢复）。界面上的破坏性操作有二次确认，但走 action 通道时，确认责任在调用方。详见 [INTEGRATION.md](./INTEGRATION.md) 第 8.1 节。
 

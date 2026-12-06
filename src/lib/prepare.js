@@ -1,13 +1,15 @@
 /**
  * Turns a picked File into the parts the backend stores: the original, a
- * thumbnail, and (for video) a poster frame.
+ * thumbnail, and (for video) the metadata the library needs.
  *
- * Upstream Immich renders thumbnails on the server with `sharp`/`ffmpeg`. Those
- * are native binaries that cannot ship inside the package here, so the same job
- * is done where the decoder already exists — the browser: `createImageBitmap`
- * for photos, a `<video>` seek plus canvas for the poster frame. The backend
- * still owns the files, the metadata and the EXIF, so nothing depends on the
- * page after the upload returns.
+ * Upstream Immich renders thumbnails on the server with `sharp`/`ffmpeg`. Here
+ * photos are rendered where the decoder already exists — the page
+ * (`createImageBitmap` plus a canvas). Videos are the opposite case: Dopame's
+ * webview plays H.264 but hands a black frame to `canvas.drawImage` and throws
+ * NotSupported on `createImageBitmap(video)` (measured on the Dopame OS guest,
+ * 2026-12-06), so the poster frame is extracted by the backend with ffmpeg
+ * (`src/backend/video.ts`). The page only reports what `<video>` can tell it:
+ * the pixel size and the duration.
  */
 
 const MAX_EDGE = 1600;
@@ -66,50 +68,38 @@ async function preparePhoto(file) {
   };
 }
 
-function loadVideo(file) {
+/**
+ * 只读元数据，不碰画面：这个 webview 里 `drawImage(video)` 得到全黑、
+ * `createImageBitmap(video)` 直接报 NotSupported，截出来的「封面帧」是一张黑图。
+ * 封面帧交给后端 ffmpeg（src/backend/video.ts）。
+ */
+function loadVideoMeta(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');
     video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
-    video.src = url;
-    const done = (value) => {
-      URL.revokeObjectURL(url);
-      resolve(value);
-    };
     video.onloadedmetadata = () => {
-      const at = Math.min(Math.max(0.1, (video.duration || 1) * 0.25), 3);
-      video.onseeked = () => {
-        const canvas = document.createElement('canvas');
-        const { width, height } = scaledSize(video.videoWidth || 1280, video.videoHeight || 720, 900);
-        canvas.width = width;
-        canvas.height = height;
-        canvas.getContext('2d').drawImage(video, 0, 0, width, height);
-        canvasToJpeg(canvas, 0.8).then((poster) =>
-          done({
-            poster,
-            width: video.videoWidth || width,
-            height: video.videoHeight || height,
-            durationMs: Math.round((video.duration || 0) * 1000),
-          }),
-        );
-      };
-      video.currentTime = at;
+      URL.revokeObjectURL(url);
+      resolve({
+        width: video.videoWidth || 0,
+        height: video.videoHeight || 0,
+        durationMs: Math.round((video.duration || 0) * 1000),
+      });
     };
     video.onerror = () => {
       URL.revokeObjectURL(url);
       reject(new Error('这个视频格式浏览器无法解码'));
     };
+    video.src = url;
   });
 }
 
 async function prepareVideo(file) {
   try {
-    const info = await loadVideo(file);
+    const info = await loadVideoMeta(file);
     return {
-      poster: info.poster,
-      thumb: info.poster,
       meta: {
         kind: 'video',
         width: info.width,
@@ -118,7 +108,8 @@ async function prepareVideo(file) {
       },
     };
   } catch (error) {
-    console.warn('[immich] could not render a poster frame', error);
+    // 读不出元数据也照样收下文件：尺寸和时长留空，播放与封面帧都在后端。
+    console.warn('[immich] could not read the video metadata', error);
     return { meta: { kind: 'video' } };
   }
 }
